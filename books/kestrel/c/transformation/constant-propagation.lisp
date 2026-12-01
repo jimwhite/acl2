@@ -829,6 +829,14 @@
                             (expr-fix expr))
                     nil
                     env)
+        :convertvector (mv (prog2$ (raise "Unhandled case: ~x0." (expr-fix expr))
+                                   (expr-fix expr))
+                           nil
+                           env)
+        :bit-cast (mv (prog2$ (raise "Unhandled case: ~x0." (expr-fix expr))
+                              (expr-fix expr))
+                      nil
+                      env)
         :extension (mv (prog2$ (raise "Unhandled case: ~x0." (expr-fix expr))
                                (expr-fix expr))
                        nil
@@ -996,7 +1004,7 @@
                 (mv (type-spec-enum spec) env))
         :typedef (mv (type-spec-fix tyspec) env)
         :int128 (mv (type-spec-fix tyspec) env)
-        :locase-float80 (mv (type-spec-fix tyspec) env)
+        :intcap (mv (type-spec-fix tyspec) env)
         :locase-float128 (mv (type-spec-fix tyspec) env)
         :float16 (mv (type-spec-fix tyspec) env)
         :float16x (mv (type-spec-fix tyspec) env)
@@ -1006,7 +1014,7 @@
         :float64x (mv (type-spec-fix tyspec) env)
         :float128 (mv (type-spec-fix tyspec) env)
         :float128x (mv (type-spec-fix tyspec) env)
-        :builtin-va-list (mv (type-spec-fix tyspec) env)
+        :bf16 (mv (type-spec-fix tyspec) env)
         :struct-empty (mv (type-spec-fix tyspec) env)
         :typeof-expr (b* (((mv expr - env)
                            (const-prop-expr tyspec.expr env)))
@@ -1615,7 +1623,8 @@
          ((enum-spec enumspec) enumspec)
          ((mv enumers env)
           (const-prop-enumer-list enumspec.enumers env)))
-      (mv (make-enum-spec :name? enumspec.name?
+      (mv (make-enum-spec :attribs enumspec.attribs
+                          :name? enumspec.name?
                           :enumers enumers
                           :final-comma enumspec.final-comma)
           env))
@@ -2060,6 +2069,6 @@
   :returns (new-code code-ensemblep)
   :short "Transform a code ensemble."
   (b* (((code-ensemble code) code))
-    (make-code-ensemble
-     :trans-units (const-prop-trans-ensemble code.trans-units)
-     :ienv code.ienv)))
+    (change-code-ensemble
+     code
+     :trans-units (const-prop-trans-ensemble code.trans-units))))

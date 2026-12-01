@@ -10,24 +10,33 @@ of this README's directory, i.e., of [books]/workshops/2026/.
 Mohammad Bin Monjil and Sandip Ray
 Formalizing the Chandy–Lamport Distributed Snapshot Reordering Theorem in ACL2
 
+monjil-ray/
 ------------------------------
 
 Kuter Bora and Mark Greenstreet Erlang in ACL2: a Continuation-Passing-Style Evaluator
+
+bora-greenstreet/
 
 ------------------------------
 
 Pablo Cayuela
 Mechanized Verification of Complex-to-Vector Derivations in a Three-Phase AC Machine Model
 
+cayuela-ac-machine/
+
 ------------------------------
 
 Pablo Cayuela
 Mechanized Formal Verification of q-Pulse Rectifier Voltage Equations Using ACL2
 
+cayuela-rectifiers/
+
 ------------------------------
 
 Christopher Chen, Mark Greenstreet and Margo Seltzer
 Smtlink 3: Rewrite-driven Compilation to SMT-LIB
+
+chen-greenstreet-seltzer/
 
 ------------------------------
 
@@ -37,21 +46,29 @@ Inductive Definitions via Inference Rules in ACL2
 [books]/std/util/definductive-doc.lisp
 [books]/std/util/definductive.lisp
 [books]/std/util/definductive-tests.lisp
+coglio-jurgensen/
+[books]/kestrel/remora/
 
 ------------------------------
 
 Ruben Gamboa
 A Mechanical Proof of Stirling's Approximation in ACL2(r)
 
+[books]/nonstd/stirling/
+
 ------------------------------
 
 Ruben Gamboa
 An Alternative Proof in ACL2(r) of Euler's Solution to the Basel Problem
 
+[books]/nonstd/basel/
+
 ------------------------------
 
 Ruben Gamboa
 Towards Formalizing the Semantics of Lifting Argument Frames When Evaluating Remora Expressions
+
+gamboa-remora-lifting/
 
 ------------------------------
 
@@ -63,8 +80,8 @@ Arrayset Revisited
 Grant Jurgensen
 Treesets: Efficient Finite Sets with Unique Representations
 
-[books]/kestrel/data/treeset/
-[books]/kestrel/data/treemap/
+[books]/kestrel/data/tset/
+[books]/kestrel/data/tmap/
 [books]/kestrel/data/hash/
 [books]/kestrel/data/benchmark/
 jurgensen/
@@ -79,21 +96,34 @@ An Integration of Axiomatic Set Theory with ACL2 (Extended Abstract)
 ------------------------------
 
 Quan Luu, Zeke Medley and Panagiotis Manolios
-Formalizing a Connectivity Proof for the Matrix Multiplication Flip Graph in ACL2
+Formalizing the Connectivity Theorem for the Matrix Multiplication Flip Graph in ACL2
+
+luu-medley-manolios/
 
 ------------------------------
 
 Eric McCarthy
-Verifying RustCrypto's Fixsliced AES-128 in ACL2: An Aeneas Backend and an Executable MIR Semantics
+Verifying RustCrypto's Fixsliced AES-128 in ACL2:
+An Aeneas Backend and an Executable MIR Semantics
+
+mccarthy-aeneas/
+[books]/kestrel/rust/mir/
+[books]/kestrel/rust/import/
+[books]/kestrel/rust/samples/
+[books]/kestrel/crypto/aes/aes-spec-tests.lisp
 
 ------------------------------
 
 David Russinoff
 A Formalization of Elementary Linear Algebra: Part III
 
+[books]/projects/linear/
+
 ------------------------------
 
 David Russinoff
 A Formal Theory of Algebraic Field Extensions
+
+[books]/projects/fields/
 
 ------------------------------

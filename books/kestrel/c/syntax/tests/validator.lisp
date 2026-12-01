@@ -24,6 +24,8 @@
 ;; LONG-BYTES is the number of bytes of longs (default 8).
 ;; LLONG-BYTES is the number of bytes of long longs (default 8).
 ;; PLAIN-CHAR-SIGNEDP is T if plain chars are signed, else NIL (the default).
+;; STRICT-MERGE is NIL to accept identifiers with external linkage
+;; declared with incompatible types in different units, else T (the default).
 ;; KEEP-GOING is T to continue past a failing unit, else NIL (the default).
 ;; Optional COND may be over variables AST.
 
@@ -34,6 +36,7 @@
     :long-bytes
     :llong-bytes
     :plain-char-signedp
+    :strict-merge
     :keep-going
     :cond))
 
@@ -44,6 +47,7 @@
     :long-bytes
     :llong-bytes
     :plain-char-signedp
+    :strict-merge
     :cond))
 
 (define make-dummy-filepath-filedata-map ((filepath-names string-listp) input)
@@ -84,6 +88,8 @@
        (plain-char-signedp (cdr (assoc-eq :plain-char-signedp options)))
        (dialect (or (cdr (assoc-eq :dialect options))
                     '(c::make-dialect :std (c::standard-c17))))
+       (strict-merge (b* ((option (assoc-eq :strict-merge options)))
+                       (if option (cdr option) t)))
        (keep-going (cdr (assoc-eq :keep-going options)))
        (cond (cdr (assoc-eq :cond options)))
        (bool-bytes 1)
@@ -106,7 +112,8 @@
                              :plain-char-signedp ,plain-char-signedp))
             ((mv erp1 ast) (parse-fileset ',fileset ,dialect t ,keep-going))
             ((mv erp2 ast) (dimb-trans-ensemble ast ienv ,keep-going))
-            ((mv erp3 ?ast) (valid-trans-ensemble ast ienv ,keep-going)))
+            ((mv erp3 ?ast)
+             (valid-trans-ensemble ast ienv ,strict-merge ,keep-going)))
          (cond (erp1 (cw "~%PARSER ERROR: ~@0~%" erp1))
                (erp2 (cw "~%DISAMBIGUATOR ERROR: ~@0~%" erp2))
                (erp3 (cw "~%VALIDATOR ERROR: ~@0~%" erp3))
@@ -128,6 +135,8 @@
        (plain-char-signedp (cdr (assoc-eq :plain-char-signedp options)))
        (dialect (or (cdr (assoc-eq :dialect options))
                     '(c::make-dialect :std (c::standard-c17))))
+       (strict-merge (b* ((option (assoc-eq :strict-merge options)))
+                       (if option (cdr option) t)))
        (bool-bytes 1)
        (float-bytes 4)
        (double-bytes 8)
@@ -148,7 +157,8 @@
                              :plain-char-signedp ,plain-char-signedp))
             ((mv erp1 ast) (parse-fileset ',fileset ,dialect t nil))
             ((mv erp2 ast) (dimb-trans-ensemble ast ienv nil))
-            ((mv erp3 ?ast) (valid-trans-ensemble ast ienv nil)))
+            ((mv erp3 ?ast)
+             (valid-trans-ensemble ast ienv ,strict-merge nil)))
          (cond (erp1 (not (cw "~%PARSER ERROR: ~@0~%" erp1)))
                (erp2 (not (cw "~%DISAMBIGUATOR ERROR: ~@0~%" erp2)))
                (erp3 (not (cw "~%VALIDATOR ERROR: ~@0~%" erp3)))
@@ -499,6 +509,13 @@ void g(void) {
 ")
 
 (test-valid
+ "int f (void);
+  int foo () {
+  int x = sizeof((0, f));
+  }
+")
+
+(test-valid
  "int foo (int *a, int *b) {
  return (char *) (a) - b;
 }
@@ -680,10 +697,69 @@ __int128 __signed__ z;
 "
  :dialect (c::make-dialect :std (c::standard-c17) :gcc t))
 
+;; Built-in typedef names.
+;; They are declared in the file scope,
+;; where they may be redefined compatibly as typedef names,
+;; and they may be redeclared in inner scopes.
+
+(test-valid
+ "typedef __int128 __int128_t;
+__int128_t x;
+__uint128_t y;
+__builtin_va_list v;
+__builtin_ms_va_list m;
+__builtin_sysv_va_list s;
+__float80 a;
+__float128 b;
+__bf16 c;
+long f(long z) {
+  return (__int128_t) z + (__uint128_t) z;
+}
+void g(void) {
+  int __int128_t = 1;
+  int __float128 = __int128_t;
+}
+"
+ :dialect (c::make-dialect :std (c::standard-c17) :gcc t))
+
 (test-valid
  "__int128_t x;
-__int128 y;
-unsigned __int128_t z;
+__uint128_t y;
+__builtin_va_list v;
+__builtin_ms_va_list m;
+__NSConstantString n;
+_Complex __float128 c;
+"
+ :dialect (c::make-dialect :std (c::standard-c17) :clang t))
+
+(test-valid
+ "__intcap_t x;
+__uintcap_t y;
+"
+ :dialect (c::make-dialect :std (c::standard-c17) :clang t :cheri t))
+
+(test-valid-fail
+ "__float80 a;
+"
+ :dialect (c::make-dialect :std (c::standard-c17) :clang t))
+
+(test-valid-fail
+ "__intcap_t x;
+"
+ :dialect (c::make-dialect :std (c::standard-c17) :clang t))
+
+(test-valid-fail
+ "unsigned __int128_t x;
+"
+ :dialect (c::make-dialect :std (c::standard-c17) :gcc t))
+
+(test-valid-fail
+ "_Complex __float128 x;
+"
+ :dialect (c::make-dialect :std (c::standard-c17) :gcc t))
+
+(test-valid-fail
+ "int __int128_t;
 "
  :dialect (c::make-dialect :std (c::standard-c17) :gcc t))
 
@@ -691,6 +767,44 @@ unsigned __int128_t z;
  "void main(void) {
   int x = ({ int a = 0; a; });
   int y = ({ int a = 1; a; });
+}
+"
+ :dialect (c::make-dialect :std (c::standard-c17) :gcc t))
+
+(test-valid
+ "void g(void) {
+  int a[3];
+  typeof(({ a; })) p;
+  int **q = &p;
+}
+"
+ :dialect (c::make-dialect :std (c::standard-c17) :gcc t))
+
+(test-valid
+ "int f(void);
+void g(void) {
+  int x = sizeof(({ f; }));
+}
+"
+ :dialect (c::make-dialect :std (c::standard-c17) :gcc t))
+
+(test-valid-fail
+ "void g(void) {
+  int x = ({ { 1; } });
+}
+"
+ :dialect (c::make-dialect :std (c::standard-c17) :gcc t))
+
+(test-valid
+ "void g(void) {
+  int x = ({ 1; ; });
+}
+"
+ :dialect (c::make-dialect :std (c::standard-c17) :gcc t))
+
+(test-valid-fail
+ "void g(void) {
+  int x = ({ 1; L: ; });
 }
 "
  :dialect (c::make-dialect :std (c::standard-c17) :gcc t))
@@ -710,6 +824,79 @@ int bar (void);
  :dialect (c::make-dialect :std (c::standard-c17) :gcc t))
 
 (test-valid
+ "int x;
+typeof(x) y;
+int y;
+"
+ :dialect (c::make-dialect :std (c::standard-c17) :gcc t))
+
+(test-valid-fail
+ "int x;
+typeof(x) y;
+double y;
+"
+ :dialect (c::make-dialect :std (c::standard-c17) :gcc t))
+
+(test-valid
+ "int a[3];
+typeof(a) b;
+int b[3];
+"
+ :dialect (c::make-dialect :std (c::standard-c17) :gcc t))
+
+(test-valid-fail
+ "int a[3];
+typeof(a) b;
+int *b;
+"
+ :dialect (c::make-dialect :std (c::standard-c17) :gcc t))
+
+(test-valid
+ "void f(int a[3], typeof(a) *b);
+void f(int *a, int **b);
+"
+ :dialect (c::make-dialect :std (c::standard-c17) :gcc t))
+
+(test-valid-fail
+ "void f(int a[3], typeof(a) *b);
+void f(int *a, int (*b)[3]);
+"
+ :dialect (c::make-dialect :std (c::standard-c17) :gcc t))
+
+(test-valid
+ "typeof(int *) p;
+int *p;
+"
+ :dialect (c::make-dialect :std (c::standard-c17) :gcc t))
+
+(test-valid-fail
+ "typeof(int *) p;
+double *p;
+"
+ :dialect (c::make-dialect :std (c::standard-c17) :gcc t))
+
+(test-valid-fail
+ "typeof(*1) x;
+"
+ :dialect (c::make-dialect :std (c::standard-c17) :gcc t))
+
+(test-valid
+ "typeof(struct s { int m; }) x;
+int g(void) {
+  struct s y;
+  return y.m;
+}
+"
+ :dialect (c::make-dialect :std (c::standard-c17) :gcc t))
+
+(test-valid
+ "int a[3];
+typeof((0, a)) p;
+int *p;
+"
+ :dialect (c::make-dialect :std (c::standard-c17) :gcc t))
+
+(test-valid
  "_Thread_local int x;
 ")
 
@@ -719,6 +906,15 @@ int bar (void);
  :dialect (c::make-dialect :std (c::standard-c17) :gcc t))
 
 (test-valid-fail
+ "thread_local int x;
+")
+
+(test-valid
+ "thread_local int x;
+"
+ :dialect (c::make-dialect :std (c::standard-c23)))
+
+(test-valid-fail
  "__thread int x;
 ")
 
@@ -726,6 +922,45 @@ int bar (void);
  "__thread int x;
 "
  :dialect (c::make-dialect :std (c::standard-c17) :gcc t))
+
+(test-valid
+ "_Bool x;
+")
+
+(test-valid-fail
+ "bool x;
+")
+
+(test-valid
+ "bool x;
+"
+ :dialect (c::make-dialect :std (c::standard-c23)))
+
+(test-valid
+ "_Bool x;
+"
+ :dialect (c::make-dialect :std (c::standard-c23)))
+
+(test-valid
+ "_Complex double x;
+double _Complex y;
+")
+
+(test-valid-fail
+ "__complex__ double x;
+")
+
+(test-valid
+ "__complex double x;
+double __complex__ y;
+"
+ :dialect (c::make-dialect :std (c::standard-c17) :gcc t))
+
+(test-valid
+ "__complex double x;
+double __complex__ y;
+"
+ :dialect (c::make-dialect :std (c::standard-c17) :clang t))
 
 (test-valid-fail
   "int foo(void) {
@@ -1258,6 +1493,21 @@ struct s arr[] = {1, [0].y = 2, {.x = 3, 4}, 5};
  :dialect (c::make-dialect :std (c::standard-c17) :gcc t))
 
 (test-valid
+ "__bf16 x;
+"
+ :dialect (c::make-dialect :std (c::standard-c17) :gcc t))
+
+(test-valid
+ "__bf16 x;
+"
+ :dialect (c::make-dialect :std (c::standard-c17) :clang t))
+
+(test-valid-fail
+ "_Complex __bf16 x;
+"
+ :dialect (c::make-dialect :std (c::standard-c17) :clang t))
+
+(test-valid
  "void (*f(float x, double y))(int z) {
   return (void (*)(int))0;
 }
@@ -1355,6 +1605,23 @@ void bar() {
 {
   int *x;
 } my_union_t;
+")
+
+(test-valid
+ "typedef enum __attribute__((flag_enum, enum_extensibility(open))) {
+  PERM_LOAD = 1,
+  PERM_STORE = 2
+} perms_t;
+
+perms_t p = PERM_LOAD;
+"
+ :dialect (c::make-dialect :std (c::standard-c17) :clang t))
+
+(test-valid-fail
+ "typedef enum __attribute__((flag_enum, enum_extensibility(open))) {
+  PERM_LOAD = 1,
+  PERM_STORE = 2
+} perms_t;
 ")
 
 ;; Example taken from [GCCM:6.11.6.1]
@@ -2134,6 +2401,69 @@ void * g(void) {
 "
  :dialect (c::make-dialect :std (c::standard-c17) :gcc t))
 
+;; Undeclared __builtin_ identifiers not in the built-in table
+;; are built-ins of unknown type, usable as functions or objects.
+(test-valid
+ "int f(int x) {
+  __builtin_ia32_emms();
+  return __builtin_not_a_real_builtin(x, &x) + __builtin_not_a_real_object;
+}
+"
+ :dialect (c::make-dialect :std (c::standard-c17) :gcc t))
+
+(test-valid
+ "void f(void) {
+  __builtin_ia32_emms();
+}
+"
+ :dialect (c::make-dialect :std (c::standard-c17) :clang t))
+
+;; Without GCC or Clang extensions, they are not in scope.
+(test-valid-fail
+ "void f(void) {
+  __builtin_ia32_emms();
+}
+")
+
+;; They are added to the file scope with external linkage.
+(test-valid-fail
+ "void f(void) {
+  __builtin_not_a_real_builtin();
+}
+static int __builtin_not_a_real_builtin(void);
+"
+ :dialect (c::make-dialect :std (c::standard-c17) :gcc t))
+
+;; A declared __builtin_ identifier has its declared type.
+(test-valid-fail
+ "struct s { int a; };
+struct s __builtin_my_own(void);
+int f(void) {
+  return __builtin_my_own() + 1;
+}
+"
+ :dialect (c::make-dialect :std (c::standard-c17) :gcc t))
+
+;; With Clang extensions, __builtin_bit_cast is a keyword,
+;; and the first argument of its calls is a type name.
+(test-valid
+ "typedef float flt;
+flt f(int x) {
+  return __builtin_bit_cast(flt, x);
+}
+"
+ :dialect (c::make-dialect :std (c::standard-c17) :clang t))
+
+;; With GCC extensions, it is an identifier,
+;; and the first argument of its calls must be an expression.
+(test-valid-fail
+ "typedef float flt;
+flt f(int x) {
+  return __builtin_bit_cast(flt, x);
+}
+"
+ :dialect (c::make-dialect :std (c::standard-c17) :gcc t))
+
 ;; Under :keep-going, a unit that fails disambiguation
 ;; does not discard the units disambiguated before it.
 (test-valid
@@ -2159,8 +2489,8 @@ void * g(void) {
  :cond (b* ((externals (trans-ensemble-vinfo->externals
                         (trans-ensemble->info ast))))
          (and (equal (omap::size (trans-ensemble->units ast)) 2)
-              (treemap::lookup (ident "a") externals)
-              (treemap::lookup (ident "b") externals))))
+              (tmap::lookup (ident "a") externals)
+              (tmap::lookup (ident "b") externals))))
 
 ;; Both operands of a conditional expression may have void type [C17:6.5.15/3].
 (test-valid
@@ -2621,3 +2951,242 @@ extern struct s x;
  "struct s { int (*p)[20]; };
 extern struct s x;
 ")
+
+;; Without a strict merge,
+;; incompatible types across translation units are accepted.
+(test-valid
+ "struct s { int a; int *p; };
+extern struct s x;
+"
+ "struct s { int a; float *p; };
+extern struct s x;
+"
+ :strict-merge nil)
+
+;; With a strict merge, they are rejected.
+(test-valid-fail
+ "struct s { int a; int *p; };
+extern struct s x;
+"
+ "struct s { int a; float *p; };
+extern struct s x;
+")
+
+;; Conflicts within a translation unit are still rejected.
+(test-valid-fail
+ "extern int a[10];
+extern int a[20];
+"
+ :strict-merge nil)
+
+;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+
+;; Vector types.
+
+;; A vector_size attribute turns the base type into a vector type,
+;; which we approximate as the unknown built-in type.
+;; Unlike an int, a vector accepts a list of several initializers,
+;; and it can be subscripted.
+
+;; After a declarator.
+(test-valid
+ "typedef int v4si __attribute__((vector_size(16)));
+v4si v = {1, 2, 3, 4};
+int f(void) { return v[2]; }
+"
+ :dialect (c::make-dialect :std (c::standard-c17) :gcc t))
+
+(test-valid
+ "typedef int v4si __attribute__((vector_size(16)));
+v4si v = {1, 2, 3, 4};
+int f(void) { return v[2]; }
+"
+ :dialect (c::make-dialect :std (c::standard-c17) :clang t))
+
+;; After a declarator, the attribute applies only to that declarator.
+(test-valid
+ "int a = 0, v __attribute__((vector_size(16))) = {1, 2, 3, 4};
+"
+ :dialect (c::make-dialect :std (c::standard-c17) :gcc t))
+
+(test-valid-fail
+ "int a = {1, 2}, v __attribute__((vector_size(16)));
+"
+ :dialect (c::make-dialect :std (c::standard-c17) :gcc t))
+
+;; In the declaration specifiers, before or after the type specifier,
+;; possibly with other attributes.
+;; The attribute applies to all the declarators.
+(test-valid
+ "__attribute__((vector_size(16))) int v = {1, 2, 3, 4}, w = {5, 6, 7, 8};
+"
+ :dialect (c::make-dialect :std (c::standard-c17) :gcc t))
+
+(test-valid
+ "int __attribute__((aligned(16), __vector_size__(16))) v = {1, 2, 3, 4};
+"
+ :dialect (c::make-dialect :std (c::standard-c17) :gcc t))
+
+;; Other attributes do not change the type.
+(test-valid-fail
+ "int __attribute__((aligned(16))) v = {1, 2};
+"
+ :dialect (c::make-dialect :std (c::standard-c17) :gcc t))
+
+;; After a parameter declarator.
+(test-valid
+ "int f(int v __attribute__((vector_size(16)))) { return v[0]; }
+"
+ :dialect (c::make-dialect :std (c::standard-c17) :gcc t))
+
+;; After the structure declarators,
+;; the attribute applies only to the last one.
+(test-valid
+ "struct s { int a, v __attribute__((vector_size(16))); };
+int f(struct s x) { return x.v[0]; }
+"
+ :dialect (c::make-dialect :std (c::standard-c17) :gcc t))
+
+(test-valid-fail
+ "struct s { int a, v __attribute__((vector_size(16))); };
+int f(struct s x) { return x.a[0]; }
+"
+ :dialect (c::make-dialect :std (c::standard-c17) :gcc t))
+
+;; In the specifiers and qualifiers of a structure declaration.
+(test-valid
+ "struct s { __attribute__((vector_size(16))) int v; };
+int f(struct s x) { return x.v[0]; }
+"
+ :dialect (c::make-dialect :std (c::standard-c17) :gcc t))
+
+;; In a type name.
+(test-valid
+ "int f(void) {
+  return ((int __attribute__((vector_size(16)))){1, 2, 3, 4})[2];
+}
+"
+ :dialect (c::make-dialect :std (c::standard-c17) :gcc t))
+
+(test-valid
+ "int f(void) {
+  return ((int __attribute__((vector_size(16)))){1, 2, 3, 4})[2];
+}
+"
+ :dialect (c::make-dialect :std (c::standard-c17) :clang t))
+
+;; GCC applies the attribute to the base type,
+;; keeping the pointer, array, and function types derived from it.
+;; We check that a pointer is still a scalar,
+;; that an array is still an array,
+;; and that a function still has its parameters.
+(test-valid
+ "int *p __attribute__((vector_size(16)));
+int f(void) { return (*p)[0]; }
+"
+ :dialect (c::make-dialect :std (c::standard-c17) :gcc t))
+
+(test-valid-fail
+ "int *p __attribute__((vector_size(16))) = {0, 0};
+"
+ :dialect (c::make-dialect :std (c::standard-c17) :gcc t))
+
+(test-valid
+ "int a[3] __attribute__((vector_size(16)))
+  = {{1, 2, 3, 4}, {5, 6, 7, 8}, {9, 10, 11, 12}};
+"
+ :dialect (c::make-dialect :std (c::standard-c17) :gcc t))
+
+(test-valid-fail
+ "int a[3] __attribute__((vector_size(16)));
+void f(void) { a++; }
+"
+ :dialect (c::make-dialect :std (c::standard-c17) :gcc t))
+
+(test-valid
+ "int (*fp)(void) __attribute__((vector_size(16)));
+int f(void) { return fp()[0]; }
+"
+ :dialect (c::make-dialect :std (c::standard-c17) :gcc t))
+
+(test-valid-fail
+ "int (*fp)(void) __attribute__((vector_size(16)));
+int f(void) { return fp(1)[0]; }
+"
+ :dialect (c::make-dialect :std (c::standard-c17) :gcc t))
+
+;; The same holds when the derived types come from a typedef name.
+(test-valid
+ "typedef int *ip;
+ip __attribute__((vector_size(16))) p;
+int f(void) { return (*p)[0]; }
+"
+ :dialect (c::make-dialect :std (c::standard-c17) :gcc t))
+
+(test-valid-fail
+ "typedef int *ip;
+ip __attribute__((vector_size(16))) p = {0, 0};
+"
+ :dialect (c::make-dialect :std (c::standard-c17) :gcc t))
+
+;; After a * in a declarator,
+;; including a declarator nested in another one.
+(test-valid
+ "int *__attribute__((vector_size(16))) p;
+int f(void) { return (*p)[0]; }
+"
+ :dialect (c::make-dialect :std (c::standard-c17) :gcc t))
+
+(test-valid-fail
+ "int *__attribute__((vector_size(16))) p = {0, 0};
+"
+ :dialect (c::make-dialect :std (c::standard-c17) :gcc t))
+
+(test-valid
+ "int (*__attribute__((vector_size(16))) p)[3];
+int f(void) { return (*p)[2][0]; }
+"
+ :dialect (c::make-dialect :std (c::standard-c17) :gcc t))
+
+;; After a * in an abstract declarator.
+(test-valid
+ "int f(void *q) { return (*(int *__attribute__((vector_size(16))))q)[0]; }
+"
+ :dialect (c::make-dialect :std (c::standard-c17) :gcc t))
+
+;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+
+;; CHERI extensions.
+
+;; The __capability qualifier, after the * and before the type.
+(test-valid
+ "char * __capability p;
+__capability char *q;
+void f(void) { p = q; }
+"
+ :dialect (c::make-dialect :std (c::standard-c17) :clang t :cheri t))
+
+;; The __intcap type, alone or with signed or unsigned,
+;; used together with the built-in typedef names.
+(test-valid
+ "__intcap a;
+signed __intcap b;
+unsigned __intcap c;
+__intcap_t d;
+__uintcap_t e;
+int *p;
+void f(void) { a = (__intcap) p; p = (int *) e; c = a & 0xf; }
+"
+ :dialect (c::make-dialect :std (c::standard-c17) :clang t :cheri t))
+
+;; __intcap combines only with signed and unsigned.
+(test-valid-fail
+ "long __intcap a;
+"
+ :dialect (c::make-dialect :std (c::standard-c17) :clang t :cheri t))
+
+;; Without CHERI extensions, __intcap is an undeclared identifier.
+(test-valid-fail
+ "__intcap a;
+"
+ :dialect (c::make-dialect :std (c::standard-c17) :clang t))

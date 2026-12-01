@@ -177,16 +177,18 @@
                  :use (,gout.thm-name
                        (:instance simpadd0-expr+zero-to-expr
                                   (expr ',cexpr-new-simp)
+                                  (compst old-compst)
                                   (fenv old-fenv))
                        ,arg1-thm-name
                        (:instance expr-binary-pure-strict-errors
+                                  (compst old-compst)
                                   (op ',(c::binop-add))
                                   (arg1 ',cexpr-new-simp)
                                   (arg2 ',czero)
                                   (fenv old-fenv))
                        (:instance c::exec-expr-limit-monotone
                                   (e ',cexpr-new-simp)
-                                  (compst compst)
+                                  (compst old-compst)
                                   (fenv old-fenv)
                                   (limit (1- limit))
                                   (limit1 limit))))))
@@ -487,6 +489,26 @@
          (mv (make-expr-va-arg :list new-list
                                :type new-type)
              (gout-no-thm gin)))
+       :convertvector
+       (b* (((mv new-vec (gout gout-vec))
+             (simpadd0-expr expr.vec gin))
+            (gin (gin-update gin gout-vec))
+            ((mv new-type (gout gout-type))
+             (simpadd0-tyname expr.type gin))
+            (gin (gin-update gin gout-type)))
+         (mv (make-expr-convertvector :vec new-vec
+                                      :type new-type)
+             (gout-no-thm gin)))
+       :bit-cast
+       (b* (((mv new-type (gout gout-type))
+             (simpadd0-tyname expr.type gin))
+            (gin (gin-update gin gout-type))
+            ((mv new-arg (gout gout-arg))
+             (simpadd0-expr expr.arg gin))
+            (gin (gin-update gin gout-arg)))
+         (mv (make-expr-bit-cast :type new-type
+                                 :arg new-arg)
+             (gout-no-thm gin)))
        :extension
        (b* (((mv new-expr (gout gout-expr))
              (simpadd0-expr expr.expr gin))
@@ -709,7 +731,7 @@
                    (gout-no-thm gin)))
        :typedef (mv (type-spec-fix tyspec) gout0)
        :int128 (mv (type-spec-fix tyspec) gout0)
-       :locase-float80 (mv (type-spec-fix tyspec) gout0)
+       :intcap (mv (type-spec-fix tyspec) gout0)
        :locase-float128 (mv (type-spec-fix tyspec) gout0)
        :float16 (mv (type-spec-fix tyspec) gout0)
        :float16x (mv (type-spec-fix tyspec) gout0)
@@ -719,7 +741,7 @@
        :float64x (mv (type-spec-fix tyspec) gout0)
        :float128 (mv (type-spec-fix tyspec) gout0)
        :float128x (mv (type-spec-fix tyspec) gout0)
-       :builtin-va-list (mv (type-spec-fix tyspec) gout0)
+       :bf16 (mv (type-spec-fix tyspec) gout0)
        :struct-empty (mv (type-spec-fix tyspec) gout0)
        :typeof-expr (b* (((mv new-expr (gout gout-expr))
                           (simpadd0-expr tyspec.expr gin))
@@ -1573,7 +1595,8 @@
          ((mv new-enumers (gout gout-list))
           (simpadd0-enumer-list enumspec.enumers gin))
          (gin (gin-update gin gout-list)))
-      (mv (make-enum-spec :name? enumspec.name?
+      (mv (make-enum-spec :attribs enumspec.attribs
+                          :name? enumspec.name?
                           :enumers new-enumers
                           :final-comma enumspec.final-comma)
           (gout-no-thm gin)))

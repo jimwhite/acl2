@@ -41,9 +41,13 @@
      left unparsed until macro expansion,
      and @('macro_rules!') matchers and transcribers
      are defined over token trees.
-     Accordingly, the lexing layer produces token trees
-     (by matching delimiters in the token sequence),
-     and the parser consumes them.")
+     Accordingly, the lexing layer produces token trees,
+     by matching delimiters in the token sequence
+     (see @(see token-tree-builder)),
+     for the parser to consume.
+     Here we define the representation;
+     its well-formedness and flattening
+     are in @(see token-tree-operations).")
    (xdoc::p
     "Delimiter tokens themselves do not appear as leaves:
      a matched pair becomes a delimited group,
@@ -104,7 +108,7 @@
 (assert-event
  (b* ((fn-tok (make-token+span :token (token-keyword "fn")
                                :span (irr-span)))
-      (main-tok (make-token+span :token (token-ident "main" nil)
+      (main-tok (make-token+span :token (token-ident "main" nil "main")
                                  :span (irr-span)))
       (trees (list (token-tree-leaf fn-tok)
                    (token-tree-leaf main-tok)

@@ -2028,12 +2028,13 @@
             (let ((,time (get-internal-time)))
               (,(if multiple-values-p 'our-multiple-value-prog1 'prog1)
                ,form
-                (let ((,time (- (get-internal-time) ,time)))
+                (let* ((,time (- (get-internal-time) ,time))
+                       (ftime (float (/ ,time
+                                        internal-time-units-per-second))))
                   (with-debug (incf (svref *pass2-def-time-info* 0)
                                     ,time)
                               "Incrementing by ~s~%"
-                              (float (/ ,time
-                                        internal-time-units-per-second)))))))
+                              ftime)))))
            (t ,form)))
   #-(and (not acl2-loop-only) acl2-pass2-def-time-info)
   (declare (ignore multiple-values-p))
@@ -3998,7 +3999,7 @@
 ; itself.
 
   #-acl2-loop-only
-  (declare (ftype (function (t t) (values t))
+  (declare (ftype (function (t) (values t))
                   invalidate-some-cl-cache-lines))
 
   #+acl2-loop-only
@@ -4032,9 +4033,7 @@
                 (push-wormhole-undo-formi 'cloaked-set-w! (w *the-live-state*)
                                           nil)))
          (and (not (f-get-global 'boot-strap-flg *the-live-state*))
-              (invalidate-some-cl-cache-lines
-               flg
-               wrld))
+              (invalidate-some-cl-cache-lines flg))
          (let ((*defattach-fns* nil))
            (cond ((eq flg 'extension)
                   (extend-world1 'current-acl2-world wrld)
@@ -4230,7 +4229,6 @@
             main-timer                 ;;; preserve accumulated summary info
             verbose-theory-warning     ;;; warn if disabling a *bbody-alist* key
             pc-ss-alist                ;;; for saves under :instructions hints
-            pc-output                  ;;; for thm-fn
             last-step-limit            ;;; propagate step-limit past expansion
             illegal-to-certify-message ;;; needs to persist past expansion
             splitter-output            ;;; allow user to modify this in a book

@@ -4462,7 +4462,7 @@
 
 (defun warrant-name (fn)
 
-; Warning: Keep this in sync with warrant-name-inverse.  This function is
+; Warning: Keep this in sync with warrant-function-namep.  This function is
 ; purely syntactic.  There is no guarantee that the returned symbol is actually
 ; the defwarrant-created warrant function of fn!  Fn may have no warrant!
 
@@ -4476,28 +4476,18 @@
                 (symbol-name fn))
    fn))
 
-(defun warrant-name-inverse (warrant-fn)
-
-; Warning: Keep this in sync with warrant-name (q.v.).
-
-  (declare (xargs :guard (symbolp warrant-fn)))
-  (let ((warrant-fn-name (symbol-name warrant-fn)))
-    (and (string-prefixp "APPLY$-WARRANT-" warrant-fn-name)
-         (intern-in-package-of-symbol
-          (subseq warrant-fn-name
-                  15 ; (length "APPLY$-WARRANT-")
-                  (length warrant-fn-name))
-          warrant-fn))))
-
 (defun warrant-function-namep (warrant-fn wrld)
 
 ; We check whether warrant-fn is the warrant function of some function, fn.  If
 ; fn has a warrant, its name is APPLY$-WARRANT-fn.  But having a name of that
 ; shape is no guarantee that the function is the warrant function for fn.  (Fn
 ; may have no warrant function and apply$-warrant-fn might have been --
-; maliciously! -- defined by the user.)  Thus, we answer this question by
-; recovering fn from warrant-fn and then looking in the badge-userfn-structure
-; to see whether fn has a warrant.
+; maliciously! -- defined by the user.)  There could also be a package issue;
+; see books/system/tests/fake-warrant-defpkg.lisp and
+; books/system/tests/fake-warrant-name-import.lisp.  Thus, we answer this
+; question by recovering fn from warrant-fn, checking that warrant-fn is indeed
+; the warrant-name of fn, and then looking in the badge-userfn-structure to see
+; whether fn has a warrant.
 
 ; Note: We allow the user to define functions named APPLY$-WARRANT-fn
 ; independently of warrants, but that would preclude the subsequent warranting
@@ -4511,8 +4501,15 @@
 
   (declare (xargs :guard (and (symbolp warrant-fn)
                               (plist-worldp wrld))))
-  (let ((fn (warrant-name-inverse warrant-fn)))
+  (let* ((warrant-fn-name (symbol-name warrant-fn))
+         (fn (and (string-prefixp "APPLY$-WARRANT-" warrant-fn-name)
+                  (intern-in-package-of-symbol
+                   (subseq warrant-fn-name
+                           15 ; (length "APPLY$-WARRANT-")
+                           (length warrant-fn-name))
+                   warrant-fn))))
     (and fn
+         (eq (warrant-name fn) warrant-fn)
          (get-warrantp fn wrld))))
 
 ; We originally defined the apply$-badge and the commonly used generic badges in
@@ -5639,7 +5636,7 @@
             (t (mv-let
                  (changedp1 arg1)
                  (remove-guard-holders1 nil arg lamp)
-                 (mv changedp1
+                 (mv (or changedp0 changedp1)
                      (fcons-term* 'TO-DF arg1)))))))
    ((eq (ffn-symb term) 'FROM-DF)
     (mv-let (changedp1 arg1)
@@ -5691,7 +5688,7 @@
                    ((and lamp
                          (trivial-lambda-p lambda-formals args lambda-body))
                     (mv t lambda-body))
-                   ((or changedp1 changedp2)
+                   ((or changedp0 changedp1 changedp2)
                     (mv t
                         (mcons-term
                          (if changedp1
@@ -17435,6 +17432,22 @@
                          s2-creator
                          postlude)
                     nil nil nil))
+               ((not (eq var s2))
+
+; <<Comment from AI:>>
+; The updater built by parse-stobj-let1 for a stobj-table binding is
+; (tbl-put 'var var parent), keyed by the bound variable.  If var were merely
+; congruent to s2, the logical update would land under 'var while raw Lisp
+; also updates the child read from 's2 destructively; so we insist that the
+; bound variable be the key.
+
+                (mv (msg "~@0However, the bound variable, ~x1, is not the ~
+                          stobj name ~x2 used as the key of that access; the ~
+                          stobj-let bound variable for a stobj-table access ~
+                          must be the key itself.~@3"
+                         (msg prelude var actual)
+                         var s2 postlude)
+                    nil nil nil))
                (t (mv nil parent st-get s2)))))
            (t
             (let ((stobj-out (car (stobjs-out (car actual) wrld))))
@@ -21628,7 +21641,7 @@
 (defun compatible-stobjs-out-p (stobjs-out bound-vars known-stobjs
                                            bound-known-dfs wrld)
 
-; Stobjs-out is a stobjs-out list and bound-vars is a list of variables-vars.
+; Stobjs-out is a stobjs-out list and bound-vars is a list of variables.
 ; We return t iff these correspond in the following three senses: they have the
 ; same length; they are equal at every position where either denotes a known
 ; stobj; and every variable in bound-vars that is in bound-known-dfs
@@ -21661,6 +21674,15 @@
                     ((member-eq var known-dfs)
                      (remove1-eq var known-dfs))
                     (t known-dfs)))))))
+
+(defun vars-of-type-double-float-in-var-tuples (twvts)
+  (cond ((endp twvts) nil)
+        (t (let ((tuple (car twvts)))
+             (cond
+              ((eq (cadr tuple) 'double-float)
+               (cons (car tuple)
+                     (vars-of-type-double-float-in-var-tuples (cdr twvts))))
+              (t (vars-of-type-double-float-in-var-tuples (cdr twvts))))))))
 
 (defun bad-dfs-in-out (arg2 arg3 wrld)
 
@@ -21770,133 +21792,35 @@
             (all-vars-bound-and-free1 (car lst) ans)))))
 )
 
-(defun chk-return-last-call (key keyp arg2 arg3 wrld x bindings)
+(defmacro mv-msg (erp msgp m &rest args)
 
-; Bindings and x are nil if we are not in translate.
+; We return (mv erp nil) if msgp is nil.  Otherwise, we return (mv erp msg)
+; where msg is constructed from m and args.  Thus, msgp indicates that we are
+; to avoid constructing a message, for example if we are to create an error
+; silently.
 
-  (macrolet ((mv-msg (erp x m &rest args)
-                     `(mv ,erp
-; Avoid constructing a message if we are to fail silently.
-                          (and ,x (msg ,m ,@args)))))
-    (cond ((and (eq key 'ec-call1-raw)
-                (not (and
-                      (consp arg3)
-                      (true-listp arg3)
-                      (and (symbolp (car arg3))
-                           (let ((fn (if (function-symbolp (car arg3) wrld)
-                                         (car arg3)
-                                       (corresponding-inline-fn (car arg3)
-                                                                wrld))))
-                             (and fn
-                                  (not (member-eq fn *ec-call-bad-ops*))))))))
-           (mv-msg t x
-                   "The argument ~x0 is illegal for ~x2, because ~@1.  A call ~
-                    of ~x2 must only be made on an argument of the form (FN ~
-                    ...), where FN is a known function symbol of the current ~
-                    ACL2 world not belonging to the list that is the value of ~
-                    the constant ~x3, or is a macro expanding in a certain ~
-                    direct way (as with defun-inline) to a call of FN$INLINE ~
-                    (i.e., the result of adding suffix \"$INLINE\" to the ~
-                    symbol-name of FN).  See :DOC ec-call."
-                   arg3
-                   (let* ((fn0 (and (consp arg3)
-                                    (car arg3)))
-                          (fn (and fn0
-                                   (symbolp fn0)
-                                   (if (function-symbolp fn0 wrld)
-                                       fn0
-                                     (corresponding-inline-fn fn0
-                                                              wrld)))))
-                     (cond ((not (and fn0
-                                      (true-listp arg3)))
-                            (msg "~x0 does not have the form of a function ~
-                                   call"
-                                 arg3))
-                           ((not (symbolp fn0))
-                            (msg "~x0 is not a symbol" fn0))
-                           ((member-eq fn *ec-call-bad-ops*)
-                            (msg "~x0 belongs to ~x1"
-                                 fn
-                                 '*ec-call-bad-ops*))
-                           ((eq (getpropc fn0 'macro-args t wrld)
-                                t)
+  `(mv ,erp
+       (and ,msgp (msg ,m ,@args))))
 
-; At this point we know that fn is nil and fn0 is not nil.  So
-; (corresponding-inline-fn fn0 wrld) is nil.  So fn0 is not a function symbol.
-; From the test just above we also know that fn0 is not a macro.
+(defun chk-return-last-call-1 (key keyp wrld x bindings)
 
-                            (msg "~x0 is not defined"
-                                 fn0))
-                           (t (msg "~x0 is a macro, not a function symbol~@1"
-                                   fn0
-                                   (let ((sym (deref-macro-name
-                                               fn0
-                                               (macro-aliases wrld))))
-                                     (cond
-                                      ((eq sym fn0) "")
-                                      (t
-                                       (msg ".  Note that ~x0 is a ~
-                                              macro-alias for ~x1 (see :DOC ~
-                                              macro-aliases-table), so a ~
-                                              solution might be to replace ~
-                                              ~x0 by ~x1"
-                                            fn0 sym))))))))
-                   'ec-call '*ec-call-bad-ops*))
-          ((and (eq key 'ec-call1-raw)
-                (not (or (null arg2)
-                         (equal arg2 *nil*)
-                         (and (true-listp arg2)
-                              (= (length arg2) 3)
-                              (eq (car arg2) 'cons)
-                              (and (qdfs-check (cadr arg2))
-                                   (qdfs-check (caddr arg2)))))))
-           (mv-msg t x
-                   "The call ~x0 is illegal.  It appears to have arisen from ~
-                    an attempt to macroexpand an illegal call of ~x1 or ~x2."
-                   x 'ec-call 'ec-call1))
-          ((and (eq key 'ec-call1-raw)
-                (bad-dfs-in-out arg2 arg3 wrld))
-           (mv-msg t x
-                   "A use of ~x0 on the term ~x1 requires ~#2~[a suitable ~
-                    :DFS-IN keyword argument~/a suitable :DFS-OUT keyword ~
-                    argument~/suitable :DFS-IN and :DFS-OUT keyword ~
-                    arguments~].  See :DOC ec-call."
-                   'ec-call
-                   arg3
-                   (let* ((bad-in/bad-out
-                           (bad-dfs-in-out arg2 arg3 wrld))
-                          (bad-in (car bad-in/bad-out))
-                          (bad-out (cdr bad-in/bad-out)))
-                     (cond ((not bad-out) 0)
-                           ((not bad-in) 1)
-                           (t 2)))))
-          ((and (eq key 'with-guard-checking1-raw)
-                (or (not (case-match arg2
-                           (('chk-with-guard-checking-arg &) t)
-                           (& nil)))
-                    (not (case-match arg3
-                           (('translate-and-test gate form)
-                            (equal gate (with-guard-checking-gate form)))
-                           (& nil))))
-                (not (global-val 'boot-strap-flg
-                                 wrld)) ; see ev-rec-return-last
-                (not (ttag wrld)))
-           (mv-msg 'trans-er+ x
-                   "The form ~x0 is essentially a call of ~x1, but without ~
-                    certain checks performed.  This is illegal unless there ~
-                    is an active trust tag; see :DOC defttag.  To avoid this ~
-                    error without use of a trust tag, call ~x1 directly."
-                   x 'with-guard-checking))
-          ((and keyp
-                (let ((val
-                       (or (return-last-lookup key wrld)
-                           (and (global-val 'boot-strap-flg wrld)
-                                (cdr (assoc-eq
-                                      key
-                                      *initial-return-last-table*))))))
-                  (or (null val)
-                      (and (consp val) ; see chk-return-last-entry
-                           (assoc-eq :stobjs-out bindings)))))
+; This is the part of the check in chk-return-last-call, on a call of
+; return-last, that ensures that when there is a quoted first argument (i.e.,
+; keyp is true), then that argument is suitable.  We make this check during
+; translation even when stobjs-out = t (for example, under a non-exec call),
+; because a bad key can cause inappropriate evaluation at compile time; see
+; books/system/tests/non-exec-return-last-load-time-value.lisp.
+
+  (cond ((and keyp
+              (let ((val
+                     (or (return-last-lookup key wrld)
+                         (and (global-val 'boot-strap-flg wrld)
+                              (cdr (assoc-eq
+                                    key
+                                    *initial-return-last-table*))))))
+                (or (null val)
+                    (and (consp val) ; see chk-return-last-entry
+                         (assoc-eq :stobjs-out bindings)))))
 
 ; In an early implementation of return-last, we insisted that keyp be true.  But
 ; when we attempted to update the "GL" work of Sol Swords to use return-last,
@@ -21906,27 +21830,149 @@
 ; want to write meta-level functions that cons up return-last terms without a
 ; quoted first argument; and since it is easy to support that, we do so.
 
-           (cond
-            ((not (or (return-last-lookup key wrld)
-                      (and (global-val 'boot-strap-flg wrld)
-                           (cdr (assoc-eq key
-                                          *initial-return-last-table*)))))
-             (mv-msg t x
-                     "The symbol ~x0 is specified in the first argument of ~
-                      the form ~x1.  But ~x0 is not associated in the table ~
-                      ~x2 with a non-nil value.  See :DOC return-last."
-                     key x 'return-last-table))
-            (t
-             (mv-msg t x
-                     "Illegal call, ~x0: the association of ~x1 with the ~
-                      symbol ~x2 has been restricted to avoid top-level ~
-                      evaluation of such calls of ~x3.  See :DOC return-last. ~
-                      ~ Also consider placing the offending call inside a ~
-                      call of ~x4; see :DOC ~x4."
-                     x key
-                     (car (return-last-lookup key wrld))
-                     'return-last 'top-level))))
-          (t (mv nil nil)))))
+         (cond
+          ((not (or (return-last-lookup key wrld)
+                    (and (global-val 'boot-strap-flg wrld)
+                         (cdr (assoc-eq key
+                                        *initial-return-last-table*)))))
+           (mv-msg t x
+                   "The symbol ~x0 is specified in the first argument of the ~
+                    form ~x1.  But ~x0 is not associated in the table ~x2 ~
+                    with a non-nil value.  See :DOC return-last."
+                   key x 'return-last-table))
+          (t
+           (mv-msg t x
+                   "Illegal call, ~x0: the association of ~x1 with the symbol ~
+                    ~x2 has been restricted to avoid top-level evaluation of ~
+                    such calls of ~x3.  See :DOC return-last. ~ Also consider ~
+                    placing the offending call inside a call of ~x4; see :DOC ~
+                    ~x4."
+                   x key
+                   (car (return-last-lookup key wrld))
+                   'return-last 'top-level))))
+        (t (mv nil nil))))
+
+(defun chk-return-last-call (key keyp arg2 arg3 wrld x bindings flet-alist)
+
+; Bindings and x are nil if we are not in translate.
+
+  (cond ((and (eq key 'ec-call1-raw)
+              (not (and
+                    (consp arg3)
+                    (true-listp arg3)
+                    (and (symbolp (car arg3))
+                         (let ((fn (if (function-symbolp (car arg3) wrld)
+                                       (car arg3)
+                                     (corresponding-inline-fn (car arg3)
+                                                              wrld))))
+                           (and fn
+                                (not (assoc-eq fn flet-alist))
+                                (not (assoc-eq (car arg3) flet-alist))
+                                (not (member-eq fn *ec-call-bad-ops*))))))))
+         (mv-msg t x
+                 "The argument ~x0 is illegal for ~x2, because ~@1.  See :DOC ~
+                  ec-call."
+                 arg3
+                 (let* ((fn0 (and (consp arg3)
+                                  (car arg3)))
+                        (fn (and fn0
+                                 (symbolp fn0)
+                                 (if (function-symbolp fn0 wrld)
+                                     fn0
+                                   (corresponding-inline-fn fn0 wrld)))))
+                   (cond ((not (and fn0
+                                    (true-listp arg3)))
+                          (msg "~x0 does not have the form of a function call"
+                               arg3))
+                         ((not (symbolp fn0))
+                          (msg "~x0 is not a symbol" fn0))
+
+; See books/system/tests/ec-call-under-flet.lisp for why the next two cases,
+; which regard flet, are necessary.
+
+                         ((assoc-eq fn0 flet-alist)
+                          (msg "~x0 is bound by a superior FLET or MACROLET ~
+                                form"
+                               fn0))
+                         ((assoc-eq fn flet-alist) ; so fn is not fn0
+                          (msg "~x0 is a macro abbreviating ~x1, which is ~
+                                bound by a superior FLET or MACROLET form"
+                               fn0
+                               fn))
+                         ((member-eq fn *ec-call-bad-ops*)
+                          (msg "~x0 belongs to ~x1"
+                               fn
+                               '*ec-call-bad-ops*))
+                         ((eq (getpropc fn0 'macro-args t wrld)
+                              t)
+
+; At this point we know that fn is nil and fn0 is not nil.  So
+; (corresponding-inline-fn fn0 wrld) is nil.  So fn0 is not a function symbol.
+; From the test just above we also know that fn0 is not a macro.
+
+                          (msg "~x0 is not defined"
+                               fn0))
+                         (t (msg "~x0 is a macro, not a function symbol~@1"
+                                 fn0
+                                 (let ((sym (deref-macro-name
+                                             fn0
+                                             (macro-aliases wrld))))
+                                   (cond
+                                    ((eq sym fn0) "")
+                                    (t
+                                     (msg ".  Note that ~x0 is a ~
+                                              macro-alias for ~x1 (see :DOC ~
+                                              macro-aliases-table), so a ~
+                                              solution might be to replace ~
+                                              ~x0 by ~x1"
+                                          fn0 sym))))))))
+                 'ec-call '*ec-call-bad-ops*))
+        ((and (eq key 'ec-call1-raw)
+              (not (or (null arg2)
+                       (equal arg2 *nil*)
+                       (and (true-listp arg2)
+                            (= (length arg2) 3)
+                            (eq (car arg2) 'cons)
+                            (and (qdfs-check (cadr arg2))
+                                 (qdfs-check (caddr arg2)))))))
+         (mv-msg t x
+                 "The call ~x0 is illegal.  It appears to have arisen from an ~
+                  attempt to macroexpand an illegal call of ~x1 or ~x2."
+                 x 'ec-call 'ec-call1))
+        ((and (eq key 'ec-call1-raw)
+              (bad-dfs-in-out arg2 arg3 wrld))
+         (mv-msg t x
+                 "A use of ~x0 on the term ~x1 requires ~#2~[a suitable ~
+                  :DFS-IN keyword argument~/a suitable :DFS-OUT keyword ~
+                  argument~/suitable :DFS-IN and :DFS-OUT keyword ~
+                  arguments~].  See :DOC ec-call."
+                 'ec-call
+                 arg3
+                 (let* ((bad-in/bad-out
+                         (bad-dfs-in-out arg2 arg3 wrld))
+                        (bad-in (car bad-in/bad-out))
+                        (bad-out (cdr bad-in/bad-out)))
+                   (cond ((not bad-out) 0)
+                         ((not bad-in) 1)
+                         (t 2)))))
+        ((and (eq key 'with-guard-checking1-raw)
+              (or (not (case-match arg2
+                         (('chk-with-guard-checking-arg &) t)
+                         (& nil)))
+                  (not (case-match arg3
+                         (('translate-and-test gate form)
+                          (equal gate (with-guard-checking-gate form)))
+                         (& nil))))
+              (not (global-val 'boot-strap-flg
+                               wrld)) ; see ev-rec-return-last
+              (not (ttag wrld)))
+         (mv-msg 'trans-er+ x
+                 "The form ~x0 is essentially a call of ~x1, but without ~
+                  certain checks performed.  This is illegal unless there is ~
+                  an active trust tag; see :DOC defttag.  To avoid this error ~
+                  without use of a trust tag, call ~x1 directly."
+                 x 'with-guard-checking))
+        (t (chk-return-last-call-1 key keyp wrld x bindings))))
 
 (mutual-recursion
 
@@ -22235,8 +22281,8 @@
                            new-stobjs-out stobjs-out bindings known-stobjs
                            flet-alist ctx wrld state-vars)))
 
-(defun translate11-flet (x stobjs-out bindings known-stobjs flet-alist
-                           ctx wrld state-vars)
+(defun translate11-flet (x stobjs-out bindings known-stobjs known-dfs
+                           flet-alist ctx wrld state-vars)
 
 ; X is a form whose car is FLET.  When we checked in January 2019, only Allegro
 ; CL and CMUCL complained upon compilation if a function bound by an FLET is
@@ -22293,8 +22339,7 @@
                                          state-vars)))
                (translate11 body
                             nil ; ilk
-                            stobjs-out bindings known-stobjs
-                            nil ; known-dfs
+                            stobjs-out bindings known-stobjs known-dfs
                             flet-alist x ctx wrld state-vars)))))))))))
 
 (defun translate11-macrolet-alist-rec (defs stobjs-out bindings known-stobjs
@@ -22383,8 +22428,8 @@
                                (change state-vars state-vars
                                        :in-macrolet-def name)))))))
 
-(defun translate11-macrolet (x stobjs-out bindings known-stobjs flet-alist
-                               ctx wrld state-vars)
+(defun translate11-macrolet (x stobjs-out bindings known-stobjs known-dfs
+                               flet-alist ctx wrld state-vars)
 
 ; Since the body of a macrolet definition cannot call any symbol defined in a
 ; superior macrolet or flet, we can process the bindings sequentially.  Thus
@@ -22428,8 +22473,7 @@
              (translate11-macrolet-alist defs stobjs-out bindings known-stobjs
                                          flet-alist x ctx wrld
                                          state-vars)))
-           (translate11 body nil stobjs-out bindings known-stobjs
-                        nil ; known-dfs
+           (translate11 body nil stobjs-out bindings known-stobjs known-dfs
                         flet-alist
                         x ctx wrld state-vars)))))))))
 
@@ -22960,13 +23004,12 @@
 ; directly that using a type declaration or THE could help, but for now we'll
 ; assume that users of dfs can figure that out.
 
-          (let ((stobjs-out-for-form
-                 (stobjs-out-for-form x known-stobjs top-known-dfs
-                                      wrld state-vars
-                                      bound-stobjs-out))
-                (minimal-known-dfs
-                 (append? bound-known-dfs
-                          (set-difference-eq top-known-dfs bound-vars))))
+          (let* ((stobjs-out-for-form
+                  (stobjs-out-for-form x known-stobjs top-known-dfs
+                                       wrld state-vars
+                                       bound-stobjs-out))
+                 (known-dfs-not-bound (set-difference-eq top-known-dfs bound-vars))
+                 (minimal-known-dfs (append? bound-known-dfs known-dfs-not-bound)))
             (cond
              ((compatible-stobjs-out-p stobjs-out-for-form bound-vars
                                        known-stobjs bound-known-dfs
@@ -22978,9 +23021,10 @@
                              minimal-known-dfs flet-alist cform ctx wrld
                              state-vars)
                 (mv erp val bindings
-                    (collect-by-position '(:df)
-                                         stobjs-out-for-form
-                                         bound-vars))))
+                    (append (collect-by-position '(:df)
+                                                 stobjs-out-for-form
+                                                 bound-vars)
+                            known-dfs-not-bound))))
              (t
               (mv-let (erp val bindings)
                 (trans-er+ cform
@@ -24536,7 +24580,7 @@
 ; In this case, parse is the error msg.
           (trans-er+? cform x ctx "~@0" parse))
          ((eq (car parse) 'FOR)
-          (mv-let (vsts untilc whenc op lobodyc)
+          (mv-let (vsts untilc whenc op lobodyc saved-known-dfs)
 
 ; vsts = a list of 1 or more vst tuples, each of the form (var spec target).
 ;        where var is a ``variable'', spec is the ``type spec'' or T, and
@@ -24556,6 +24600,7 @@
                 (nth 3 parse) ; whenc
                 (nth 4 parse) ; op
                 (nth 5 parse) ; bodyc
+                known-dfs
                 )
             (cond
              ((and whenc (or (eq op 'ALWAYS) (eq op 'THEREIS)))
@@ -24577,6 +24622,16 @@
 ; type-guard-wrt-LOOP$-IVARS target-thing), and go read the comment in
 ; translate-vsts for a precise description!
 
+                (df-vars ; ignored -- only error-checking here
+                 (let ((vars (vars-of-type-double-float-in-var-tuples tvsts)))
+                   (if vars
+                       (trans-er+? cform x ctx
+                                   "It is illegal to specify OF-TYPE ~
+                                    DOUBLE-FLOAT for an iteration variable of ~
+                                    a FOR loop$ expression, as was done for ~
+                                    ~&0."
+                                   vars)
+                     (trans-value nil))))
                 (known-dfs
                  (trans-value
                   (adjust-known-dfs-for-var-tuples tvsts known-dfs)))
@@ -24772,7 +24827,7 @@
                       lobodyc lobody-free-vars))))
                   nil
                   stobjs-out-simple ; only DO returns stobj or multiple values
-                  bindings known-stobjs known-dfs flet-alist
+                  bindings known-stobjs saved-known-dfs flet-alist
                   cform ctx wrld state-vars)))))))
          (t ; (eq (car parse) 'DO)
           (mv-let (wvts mform values do-bodyc fin-bodyc finp)
@@ -26520,10 +26575,17 @@
                  (car x)))
      (t
       (mv-let (erp val bindings)
-        (cond ((and (not (eq stobjs-out t))
-                    (eq (car x) 'in-logic-mode))
+        (cond ((eq (car x) 'in-logic-mode)
+
+; We need to translate (cadr x) even when It is not enough to restrict to (eq
+; stobjs-out t), because of non-exec and raw Lisp evaluation at defun time from
+; load-time-value.  See
+; books/system/tests/non-exec-in-logic-mode-load-time-value.lisp.
+
                (translate11 (cadr x)
-                            nil '(nil) bindings known-stobjs known-dfs
+                            nil
+                            (if (eq stobjs-out t) t '(nil))
+                            bindings known-stobjs known-dfs
                             flet-alist cform ctx wrld state-vars))
               (t (mv nil nil bindings)))
         (cond
@@ -26545,8 +26607,8 @@
     (translate11-let x nil nil stobjs-out bindings known-stobjs known-dfs
                      flet-alist ctx wrld state-vars))
    ((eq (car x) 'flet) ; (flet bindings form)
-    (translate11-flet x stobjs-out bindings known-stobjs flet-alist ctx wrld
-                      state-vars))
+    (translate11-flet x stobjs-out bindings known-stobjs known-dfs flet-alist
+                      ctx wrld state-vars))
    ((and (not (eq stobjs-out t))
          (null (cdr x)) ; optimization
          (stobj-creatorp (car x) wrld))
@@ -26558,8 +26620,8 @@
                 in theorems."
                (car x)))
    ((eq (car x) 'macrolet) ; (macrolet bindings form)
-    (translate11-macrolet x stobjs-out bindings known-stobjs flet-alist ctx
-                          wrld state-vars))
+    (translate11-macrolet x stobjs-out bindings known-stobjs known-dfs
+                          flet-alist ctx wrld state-vars))
    ((eql (arity (car x) wrld) (length (cdr x)))
     (cond ((untouchable-fn-p (car x)
                              wrld
@@ -26742,47 +26804,15 @@
                              bindings))
                         (& (mv erp val bindings)))))
                    (t (mv erp val bindings)))))
-          ((eq stobjs-out t)
-           (trans-er-let*
-            ((args (translate11-lst (cdr x)
-                                    (ilks-per-argument-slot (car x) wrld)
-                                    t bindings known-stobjs known-dfs
-                                    nil flet-alist x ctx wrld state-vars)))
-            (trans-value (fcons-term (car x) args))))
-          ((eq (car x) 'mv-list) ; and stobjs-out is not t
-           (trans-er-let*
-            ((arg1 (translate11 (cadr x)
-                                nil ; ilk
-                                stobjs-out bindings known-stobjs known-dfs
-                                flet-alist x ctx wrld state-vars)))
-            (cond ((not (and (quotep arg1)
-                             (integerp (unquote arg1))
-                             (<= 2 (unquote arg1))))
-                   (trans-er ctx
-                             "A call of ~x0 can only be made when the first ~
-                              argument is explicitly an integer that is at ~
-                              least 2.  The call ~x1 is thus illegal."
-                             'mv-list x))
-                  (t
-                   (trans-er-let*
-                    ((arg2 (translate11 (caddr x)
-                                        nil ; ilk
-                                        (make-list (unquote arg1)
-                                                   :initial-element nil)
-                                        bindings known-stobjs known-dfs
-                                        flet-alist x ctx wrld state-vars)))
-                    (trans-value (fcons-term* 'mv-list arg1 arg2)))))))
-          ((stobj-field-fn-of-stobj-type-p
-            (car x) wrld) ; and stobjs-out is not t
-           (trans-er+ x ctx
-                      "It is illegal to call ~x0 because it is a stobj ~
-                       updater or accessor for a field of stobj type.  For a ~
-                       way to generate such a call, see :DOC stobj-let."
-                      (car x)))
-          ((eq (car x) 'return-last) ; and stobjs-out is not t
+          ((eq (car x) 'return-last)
+
+; Note that this case applies even when stobjs-out is t.  For a former
+; unsoundness when it applied only when stobjs-out is not t, see
+; books/system/tests/non-exec-return-last-load-time-value.lisp.
 
 ; Keep the following bindings in sync with those in
-; logic-code-to-runnable-code.
+; logic-code-to-runnable-code, and additionally, keep the bindings of key and
+; keyp in sync with return-last-fn.
 
            (let* ((arg1 (nth 1 x))
                   (arg2 (nth 2 x))
@@ -26795,7 +26825,8 @@
              (trans-er-let*
               ((targ1 (translate11 arg1
                                    nil ; ilk
-                                   '(nil) bindings known-stobjs known-dfs
+                                   (if (eq stobjs-out t) t '(nil))
+                                   bindings known-stobjs known-dfs
                                    flet-alist x ctx wrld state-vars)))
               (cond
                ((and keyp (not (equal targ1 arg1))) ; an optional extra check
@@ -26835,7 +26866,14 @@
                   (fcons-term* 'return-last targ1 targ2 targ3))))
                (t
                 (mv-let (erp msg)
-                  (chk-return-last-call key keyp arg2 arg3 wrld x bindings)
+                  (cond ((eq stobjs-out t)
+
+; We make a weaker check in this case than in general.  See explanatory
+; comments in chk-return-last-call-1.
+
+                         (chk-return-last-call-1 key keyp wrld x bindings))
+                        (t (chk-return-last-call key keyp arg2 arg3 wrld x
+                                                 bindings flet-alist)))
                   (cond
                    (erp (if (eq erp t)
                             (trans-er ctx "~@0" msg)
@@ -26845,7 +26883,7 @@
                       (erp targ2 targ2-bindings)
                       (translate11 arg2
                                    nil ; ilk
-                                   '(nil)
+                                   (if (eq stobjs-out t) t '(nil))
                                    bindings known-stobjs known-dfs flet-alist x
                                    ctx wrld state-vars)
                       (declare (ignore targ2-bindings))
@@ -26883,6 +26921,43 @@
                          (trans-value
                           (fcons-term* 'return-last
                                        targ1 targ2 targ3))))))))))))))
+          ((eq stobjs-out t)
+           (trans-er-let*
+            ((args (translate11-lst (cdr x)
+                                    (ilks-per-argument-slot (car x) wrld)
+                                    t bindings known-stobjs known-dfs
+                                    nil flet-alist x ctx wrld state-vars)))
+            (trans-value (fcons-term (car x) args))))
+          ((eq (car x) 'mv-list) ; and stobjs-out is not t
+           (trans-er-let*
+            ((arg1 (translate11 (cadr x)
+                                nil ; ilk
+                                stobjs-out bindings known-stobjs known-dfs
+                                flet-alist x ctx wrld state-vars)))
+            (cond ((not (and (quotep arg1)
+                             (integerp (unquote arg1))
+                             (<= 2 (unquote arg1))))
+                   (trans-er ctx
+                             "A call of ~x0 can only be made when the first ~
+                              argument is explicitly an integer that is at ~
+                              least 2.  The call ~x1 is thus illegal."
+                             'mv-list x))
+                  (t
+                   (trans-er-let*
+                    ((arg2 (translate11 (caddr x)
+                                        nil ; ilk
+                                        (make-list (unquote arg1)
+                                                   :initial-element nil)
+                                        bindings known-stobjs known-dfs
+                                        flet-alist x ctx wrld state-vars)))
+                    (trans-value (fcons-term* 'mv-list arg1 arg2)))))))
+          ((stobj-field-fn-of-stobj-type-p
+            (car x) wrld) ; and stobjs-out is not t
+           (trans-er+ x ctx
+                      "It is illegal to call ~x0 because it is a stobj ~
+                       updater or accessor for a field of stobj type.  For a ~
+                       way to generate such a call, see :DOC stobj-let."
+                      (car x)))
           ((and (eq (car x) 'do$) ; and stobjs-out is not t
 
 ; Out of caution, we only allow direct translation of do$ for execution when it

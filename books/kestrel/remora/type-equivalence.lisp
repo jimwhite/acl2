@@ -49,12 +49,11 @@
   :long
   (xdoc::topstring
    (xdoc::p
-    "Type equivalence essentially consists of
-     lifting of ispace equivalence (in array types),
+    "Type equivalence in [thesis] and [arxiv] essentially consists of
+     lifting of ispace equivalence (in array-kinded types),
      alpha equivalence of types with binders,
-     and congruence on all types:
-     see the inference rules in [thesis] and [arxiv].
-     For our formalization of Remora, and to be consistent with [impl],
+     and congruence on all types.
+     For our formalization of Remora,
      some additional inference rules are needed.")
    (xdoc::p
     "Besides equivalence of individual types,
@@ -75,14 +74,18 @@
    (xdoc::p
     "Next we have congruence for array types,
      which relies on ispace equivalence.
-     The rule in [thesis] and [arxiv] includes a premise for ispace equivalence,
+     The rule for array types in [thesis] and [arxiv]
+     includes a premise for ispace equivalence,
      but, as noted in @(see ispace-equivalence),
      [thesis] and [arxiv] do not provide
      explicit inference rules for ispace equivalence.
-     We do, and we refer to the predicate defined by those rules.")
+     We do, and we refer to the predicate defined by those rules.
+     Scalar types and bracket types reduce to array types,
+     via separate rules described below.")
    (xdoc::p
     "We formulate congruence for unary function types.
-     N-ary function types reduce to unary ones,
+     N-ary function types reduce to unary ones
+     (or to the output types if N is 0),
      via separate rules described below.")
    (xdoc::p
     "For the same reason,
@@ -104,6 +107,11 @@
      an atom type variable and a shape variable with the same name.
      Rule @('array-var') lets us perform this reduction.")
    (xdoc::p
+    "A scalar type is just another form of
+     an array type with the same element type and no dimensions,
+     used to mark atom-kinded types that are lifted to array-kinded types.
+     The rule @('scalar') supports this reduction.")
+   (xdoc::p
     "A bracket type is sugar for an array type
      with the same element type and with the splice of the bracket's ispaces.
      The rule @('bracket') supports this reduction,
@@ -118,10 +126,10 @@
      (rule @('fun1'));
      and a function type with two or more inputs stands for
      a unary function type from the first input
-     to the scalar array type of
+     to the scalar type of
      the function type with the remaining inputs
      (rule @('fun2m')).
-     The scalar array type is needed because
+     The scalar type is needed because
      the function type with the remaining inputs has the atom kind,
      while the output of a unary function type must have the array kind.")
    (xdoc::p
@@ -129,51 +137,51 @@
      is sugar for a nesting of unary universal types:
      one with exactly two parameters stands for
      a unary universal type of the first parameter
-     whose body is the scalar array type of
+     whose body is the scalar type of
      the unary universal type of the second parameter
      (rule @('forall2')),
      and one with three or more parameters stands for
      a unary universal type of the first parameter
-     whose body is the scalar array type of
+     whose body is the scalar type of
      the n-ary universal type of the remaining parameters
      (rule @('forall3m')).
      The two rules are separate because
      an n-ary universal type cannot have just one parameter.
-     The scalar array types are needed for the same reason as
+     The scalar types are needed for the same reason as
      in the rules for n-ary function types.")
    (xdoc::p
     "An n-ary product type, which has two or more parameters,
      is sugar for a nesting of unary product types:
      one with exactly two parameters stands for
      a unary product type of the first parameter
-     whose body is the scalar array type of
+     whose body is the scalar type of
      the unary product type of the second parameter
      (rule @('pi2')),
      and one with three or more parameters stands for
      a unary product type of the first parameter
-     whose body is the scalar array type of
+     whose body is the scalar type of
      the n-ary product type of the remaining parameters
      (rule @('pi3m')).
      The two rules are separate because
      an n-ary product type cannot have just one parameter.
-     The scalar array types are needed for the same reason as
+     The scalar types are needed for the same reason as
      in the rules for n-ary function types.")
    (xdoc::p
     "An n-ary sum type, which has two or more parameters,
      is sugar for a nesting of unary sum types:
      one with exactly two parameters stands for
      a unary sum type of the first parameter
-     whose body is the scalar array type of
+     whose body is the scalar type of
      the unary sum type of the second parameter
      (rule @('sigma2')),
      and one with three or more parameters stands for
      a unary sum type of the first parameter
-     whose body is the scalar array type of
+     whose body is the scalar type of
      the n-ary sum type of the remaining parameters
      (rule @('sigma3m')).
      The two rules are separate because
      an n-ary sum type cannot have just one parameter.
-     The scalar array types are needed for the same reason as
+     The scalar types are needed for the same reason as
      in the rules for n-ary function types."))
 
   :preds ((type-eq type1 type2)
@@ -363,6 +371,12 @@
                        (tarr (type-var (type-var-atom name))
                              (ispace-shape (shape-var name)))))
 
+   ;; normalization of scalar types:
+
+   (scalar ((typep type))
+           (type-eq (type-scalar type)
+                    (tarr type (ispace-shape (shp)))))
+
    ;; normalization of bracket types:
 
    (bracket ((typep type)
@@ -388,8 +402,8 @@
            (typep type-out))
           (type-eq (type-funn (list* type-in1 type-in2 types-in) type-out)
                    (t-> type-in1
-                        (type-scalar
-                         (type-funn (cons type-in2 types-in) type-out)))))
+                        (type-scalar (type-funn (cons type-in2 types-in)
+                                                type-out)))))
 
    ;; normalization of n-ary universal types:
 
@@ -706,6 +720,13 @@
              (tarr (type-var (type-var-atom name))
                    (ispace-shape (shape-var name))))
     :use (:instance type-eq-array-var (name (str-fix name))))
+
+  ;; normalization of scalar types:
+
+  (defruled type-eq-scalar!
+    (type-eq (type-scalar type)
+             (tarr type (ispace-shape (shp))))
+    :use (:instance type-eq-scalar (type (type-fix type))))
 
   ;; normalization of bracket types:
 

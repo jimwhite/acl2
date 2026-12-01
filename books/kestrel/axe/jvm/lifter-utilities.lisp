@@ -619,9 +619,10 @@
            (pseudo-termp (stack-item-term type parameter-types-above stack-term))))
 
 ;; TODO: Compare to parameter-assumptions-aux
-(defun assumptions-about-parameters-on-stack (parameter-types
-                                              slot
-                                              param-slot-to-name-alist array-length-alist th state-var)
+(defund assumptions-about-parameters-on-stack (parameter-types
+                                               slot
+                                               param-slot-to-name-alist array-length-alist th state-var)
+  ;;  (declare (xargs :guard (true-listp parameter-types))) ; todo: uncomment and extend
   (if (endp parameter-types)
       nil
     (let* ((type (first parameter-types))
@@ -739,6 +740,7 @@
     jvm::no-locked-object
     jvm::empty-operand-stack
     jvm::push-operand ; for (jvm::push-operand '0 'nil) -- might not be needed if we always keep empty-operand-stack
+    acl2::null-ref ; todo: package
     ))
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;

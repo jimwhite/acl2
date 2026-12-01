@@ -20,9 +20,6 @@
 
 ; Declarations [C17:A.2.2]
 
-; As a temporary C23 extension, we include 'bool' as a synonym of '_Bool'.
-; We plan to modularize this grammar according to C versions.
-
 ; As a GCC extension, we allow the GCC keyword '__extension__'
 ; to occur at the start of a (member) structure declaration
 ; and at the start of a (non-static-assertion) declaration.
@@ -56,12 +53,16 @@
 
 ; As a Clang extension,
 ; we include the nullability type qualifiers described in
-; the 'Nullability Attributess' section of [CLA]
+; the 'Nullability Attributes' section of [CLA]
 ; https://clang.llvm.org/docs/AttributeReference.html#nullability-attributes
 ; (which, despite the name, also describes type qualifiers).
 ; The nullability type qualifiers can only appear in
 ; the type-qualifier-and-attribute-specifier-list in a pointer after the '*',
 ; but we enforce this outside the grammar.
+
+; As a CHERI extension,
+; we include the '__capability' type qualifier,
+; which makes a pointer a capability.
 
 ; As a GCC extension, we allow a list of type qualifiers
 ; to also contains attribute specifiers.
@@ -99,7 +100,6 @@
 
 ; As GCC extensions, we include the type specifiers
 ; '__int128',
-; '__float80',
 ; '__float128',
 ; '_Float16',
 ; '_Float16x',
@@ -109,18 +109,28 @@
 ; '_Float64x',
 ; '_Float128',
 ; '_Float128x',
-; and '__builtin_va_list'.
+; and '__bf16'.
 ; See https://gcc.gnu.org/onlinedocs/gcc/Floating-Types.html
 ; for the '__float...' and '_Float...' types.
+; '__float128' and '__bf16' are keywords only in Clang;
+; in GCC they are typedef names, covered by 'typedef-name'.
+; We could not find explicit documentation for `__bf16',
+; but GCC accepts it.
 
-; We include the GCC extension for the 'typeof' operator,
-; along with its '__typeof' and '__typeof__' variants.
+; We include the 'typeof' operator, which is standard in C23
+; and a GCC extension in earlier versions of C,
+; along with its GCC variants '__typeof' and '__typeof__'.
 ; This is documented at https://gcc.gnu.org/onlinedocs/gcc/Typeof.html.
 ; This must fit into the grammar as a type specifier.
 
 ; As a GCC extension, we include the '__auto_type' abbreviation
 ; (see the end of https://gcc.gnu.org/onlinedocs/gcc/Typeof.html),
 ; which is a type specifier.
+
+; As a CHERI extension, we include the type specifier '__intcap'.
+; This is a keyword in CHERI Clang; it does not appear in [CHERI],
+; whose '__intcap_t' and '__uintcap_t' are typedef names
+; for '__intcap' and 'unsigned __intcap'.
 
 ; As a GCC extension, we allow structures with no members:
 ; see https://gcc.gnu.org/onlinedocs/gcc/Empty-Structures.html.
@@ -134,6 +144,9 @@
 ; nonetheless, we encountered it in practical code.
 ; Presumably, it may make it easier to write certain macros.
 ; Semantically, it amounts to nothing, i.e. it is ignored.
+
+; As a GCC extension, we allow attributes just after 'enum'
+; in an enumeration specifier.
 
 ; As a GCC extension, we allow range designators
 ; (see https://gcc.gnu.org/onlinedocs/gcc/Designated-Inits.html).
@@ -172,7 +185,7 @@ init-declarator =
 storage-class-specifier = %s"typedef"
                         / %s"extern"
                         / %s"static"
-                        / %s"_Thread_local"
+                        / thread-local-keyword
                         / %s"auto"
                         / %s"register"
 
@@ -185,16 +198,14 @@ type-specifier = %s"void"
                / %s"double"
                / signed-keyword
                / %s"unsigned"
-               / %s"bool" ; C23
-               / %s"_Bool"
-               / %s"_Complex"
+               / bool-keyword
+               / complex-keyword
                / atomic-type-specifier
                / struct-or-union-specifier
                / enum-specifier
                / typedef-name
                ; GCC extensions:
                / %s"__int128"
-               / %s"__float80"
                / %s"__float128"
                / %s"_Float16"
                / %s"_Float16x"
@@ -204,10 +215,12 @@ type-specifier = %s"void"
                / %s"_Float64x"
                / %s"_Float128"
                / %s"_Float128x"
-               / %s"__builtin_va_list"
+               / %s"__bf16"
                / typeof-keyword "(" expression ")"
                / typeof-keyword "(" type-name ")"
                / %s"__auto_type"
+               ; CHERI extension:
+               / %s"__intcap"
 
 struct-or-union-specifier = struct-or-union
                             *attribute-specifier ; GCC extension
@@ -246,9 +259,17 @@ struct-declarator-list = struct-declarator
 struct-declarator = declarator
                   / [ declarator ] ":" constant-expression
 
-enum-specifier = %s"enum" [ identifier ] "{" enumerator-list "}"
-               / %s"enum" [ identifier ] "{" enumerator-list "," "}"
-               / %s"enum" identifier
+enum-specifier = %s"enum"
+                 *attribute-specifier ; GCC extension
+                 [ identifier ]
+                 "{" enumerator-list "}"
+               / %s"enum"
+                 *attribute-specifier ; GCC extension
+                 [ identifier ]
+                 "{" enumerator-list "," "}"
+               / %s"enum"
+                 *attribute-specifier ; GCC extension
+                 identifier
 
 enumerator-list = enumerator
                 / enumerator-list "," enumerator
@@ -265,6 +286,7 @@ type-qualifier = %s"const"
                / %s"__seg_fs" ; GCC extension
                / %s"__seg_gs" ; GCC extension
                / nullability-qualifier ; Clang extension
+               / %s"__capability" ; CHERI extension
 
 nullability-qualifier = %s"_Nonnull"
                       / %s"_Null_unspecified"

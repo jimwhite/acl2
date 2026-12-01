@@ -20,7 +20,7 @@
 (include-book "kestrel/utilities/arith-fix-and-equiv-defs" :dir :system)
 
 (local (include-book "std/basic/controlled-configuration" :dir :system))
-(local (acl2::controlled-configuration :hooks nil))
+(local (acl2::controlled-configuration :hooks nil :type-prescription :none))
 
 (local (include-book "kestrel/bv-lists/byte-listp" :dir :system))
 
@@ -87,7 +87,11 @@
         "Compound atoms serialize their parts in sequence: symbols as their
          package name and symbol name (each length-prefixed), rationals as
          numerator and denominator (self-delimiting LEB128 encodings), and
-         numbers as their real and imaginary parts."))
+         numbers as their real and imaginary parts.")
+      (xdoc::li
+        "Two kinds of symbols are exceptions: @('nil') is serialized as a
+         single tag byte of its own, and a keyword as its own tag byte followed
+         by its symbol name alone."))
     (xdoc::p
       "These functions are specifications. They are executable, but no attempt
        is made to execute them efficiently; a hash function is expected to fuse
@@ -125,6 +129,8 @@
 (defconst *tag-rational* #x75)
 (defconst *tag-complex* #x76)
 (defconst *tag-bad-atom* #x77)
+(defconst *tag-nil* #x78)
+(defconst *tag-keyword* #x79)
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
@@ -136,7 +142,9 @@
         *tag-integer*
         *tag-rational*
         *tag-complex*
-        *tag-bad-atom*))
+        *tag-bad-atom*
+        *tag-nil*
+        *tag-keyword*))
 
 ;; Sanity check
 (rule
@@ -156,7 +164,6 @@
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
 (define nat-to-bytes ((n natp))
-  (declare (xargs :type-prescription :none))
   :short "Serialize a natural number in unsigned LEB128 form."
   :long
   (xdoc::topstring
@@ -201,7 +208,6 @@
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
 (define nat-to-leb128-groups ((n natp) (m natp))
-  (declare (xargs :type-prescription :none))
   :short "Serialize exactly @('m') 7-bit groups (base-128 digits) of a
           natural number, each with the continuation bit set."
   :long
@@ -308,7 +314,6 @@
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
 (define integer-contents-to-bytes ((n integerp))
-  (declare (xargs :type-prescription :none))
   :short "Serialize an integer in LEB128 form, without a type tag."
   :long
   (xdoc::topstring
@@ -338,7 +343,6 @@
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
 (define integer-to-bytes ((n integerp))
-  (declare (xargs :type-prescription :none))
   :short "Serialize an integer."
   :returns (bytes byte-listp)
   (cons *tag-integer* (integer-contents-to-bytes n)))
@@ -354,7 +358,6 @@
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
 (define rational-contents-to-bytes ((n rationalp))
-  (declare (xargs :type-prescription :none))
   :short "Serialize a rational number, without a type tag."
   :long
   (xdoc::topstring
@@ -378,7 +381,6 @@
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
 (define rational-to-bytes ((n rationalp))
-  (declare (xargs :type-prescription :none))
   :short "Serialize a rational number."
   :returns (bytes byte-listp)
   (cons *tag-rational* (rational-contents-to-bytes n)))
@@ -394,7 +396,6 @@
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
 (define complex-rational-to-bytes ((n complex-rationalp))
-  (declare (xargs :type-prescription :none))
   :short "Serialize a complex rational number."
   :returns (bytes byte-listp)
   (cons *tag-complex*
@@ -412,7 +413,6 @@
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
 (define acl2-number-to-bytes ((n acl2-numberp))
-  (declare (xargs :type-prescription :none))
   :short "Serialize an ACL2 number."
   :returns (bytes byte-listp)
   (cond ((integerp n)
@@ -432,7 +432,6 @@
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
 (define character-contents-to-bytes ((c characterp))
-  (declare (xargs :type-prescription :none))
   :short "Serialize a character, without a type tag."
   :long
   (xdoc::topstring
@@ -456,7 +455,6 @@
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
 (define character-to-bytes ((c characterp))
-  (declare (xargs :type-prescription :none))
   :short "Serialize a character."
   :returns (bytes byte-listp)
   (cons *tag-character* (character-contents-to-bytes c)))
@@ -472,7 +470,6 @@
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
 (define characters-to-bytes ((chars character-listp))
-  (declare (xargs :type-prescription :none))
   :short "Serialize a list of characters as their character codes."
   :returns (bytes byte-listp
                   :hints (("Goal" :induct t
@@ -494,7 +491,6 @@
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
 (define string-contents-to-bytes ((str stringp))
-  (declare (xargs :type-prescription :none))
   :short "Serialize a string, without a type tag."
   :long
   (xdoc::topstring
@@ -518,7 +514,6 @@
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
 (define string-to-bytes ((str stringp))
-  (declare (xargs :type-prescription :none))
   :short "Serialize a string."
   :returns (bytes byte-listp)
   (cons *tag-string* (string-contents-to-bytes str)))
@@ -534,17 +529,28 @@
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
 (define symbol-to-bytes ((symbol symbolp))
-  (declare (xargs :type-prescription :none))
   :short "Serialize a symbol."
   :long
   (xdoc::topstring
     (xdoc::p
       "The package name followed by the symbol name, each length-prefixed. By
-       @('acl2::symbol-equality'), these two strings determine the symbol."))
+       @('acl2::symbol-equality'), these two strings determine the symbol.")
+    (xdoc::p
+      "There are two exceptions. First, @('nil') is serialized as a single tag
+       byte of its own. Since @('nil') terminates every true list, it is
+       typically the most common atom by far. Second, a keyword is serialized
+       as its own tag byte followed by its symbol name, omitting the package
+       name. Keywords are common as tags, e.g. of @(see fty::fty) sum
+       types."))
   :returns (bytes byte-listp)
-  (cons *tag-symbol*
-        (append (string-contents-to-bytes (symbol-package-name symbol))
-                (string-contents-to-bytes (symbol-name symbol)))))
+  (cond ((eq symbol nil)
+         (list *tag-nil*))
+        ((keywordp symbol)
+         (cons *tag-keyword*
+               (string-contents-to-bytes (symbol-name symbol))))
+        (t (cons *tag-symbol*
+                 (append (string-contents-to-bytes (symbol-package-name symbol))
+                         (string-contents-to-bytes (symbol-name symbol)))))))
 
 ;;;;;;;;;;;;;;;;;;;;
 
@@ -557,7 +563,6 @@
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
 (define atom-to-bytes (x)
-  (declare (xargs :type-prescription :none))
   :short "Serialize an atom."
   :guard (not (consp x))
   :returns (bytes byte-listp)
@@ -599,11 +604,11 @@
       (cons *tag-cons*
             (append (to-bytes (car x))
                     (to-bytes (cdr x))))
-    (atom-to-bytes x)))
+    (atom-to-bytes x))
+  ;; Verified below
+  :verify-guards nil)
 
 ;;;;;;;;;;;;;;;;;;;;
-
-(in-theory (disable (:t to-bytes)))
 
 (defrule to-bytes-type-prescription
   (and (consp (to-bytes x))
@@ -612,13 +617,14 @@
   :induct t
   :enable to-bytes)
 
+(verify-guards to-bytes)
+
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
 ;; Eventually, this should be moved to a more neutral location.
 ;; It does not need to be part of this book.
 
 (define no-bad-atoms-p (x)
-  (declare (xargs :type-prescription :none))
   :short "Recognize objects built entirely from good atoms."
   :long
   (xdoc::topstring
@@ -627,17 +633,11 @@
        only on objects satisfying this predicate. Note that a bad atom may
        occur arbitrarily deep within a cons tree, so this cannot be a flat
        condition on @('x') alone."))
-  :returns (yes/no booleanp)
+  :returns (yes/no booleanp :rule-classes :type-prescription)
   (if (consp x)
       (and (no-bad-atoms-p (car x))
            (no-bad-atoms-p (cdr x)))
     (not (bad-atom x))))
-
-;;;;;;;;;;;;;;;;;;;;
-
-(defrule no-bad-atoms-p-type-prescription
-  (booleanp (no-bad-atoms-p x))
-  :rule-classes ((:type-prescription :typed-term (no-bad-atoms-p x))))
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
@@ -807,8 +807,8 @@
 
 ;; Atoms. Two atoms of different types differ in their first byte, and within
 ;; each type the contents determine the atom. Symbols are determined by their
-;; package name and symbol name (@('acl2::symbol-equality')), and complex
-;; rationals by their real and imaginary parts.
+;; package name and symbol name (@('acl2::symbol-equality')), keywords by their
+;; symbol name alone, and complex rationals by their real and imaginary parts.
 
 (defrulel equal-of-symbol-names-when-equal-of-symbol-package-names
   (implies (and (symbolp s1)
@@ -819,6 +819,13 @@
   :use (:instance acl2::symbol-equality
                   (acl2::s1 s1)
                   (acl2::s2 s2)))
+
+(defrulel equal-of-symbol-names-when-keywordp
+  (implies (and (keywordp s1)
+                (keywordp s2))
+           (equal (equal (symbol-name s1) (symbol-name s2))
+                  (equal s1 s2)))
+  :enable keywordp)
 
 (defrulel equal-of-imagparts-when-equal-of-realparts
   (implies (and (acl2-numberp x)

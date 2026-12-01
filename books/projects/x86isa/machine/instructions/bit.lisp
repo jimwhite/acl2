@@ -49,10 +49,13 @@
 
 (include-book "crc32-spec")
 (include-book "../decoding-and-spec-utils")
-(local (include-book "centaur/bitops/ihs-extensions" :dir :system))
+;(local (include-book "centaur/bitops/ihs-extensions" :dir :system))
 (local (include-book "ihs/quotient-remainder-lemmas" :dir :system))
 
 ;; ======================================================================
+
+(local
+  (in-theory (disable rml-size)))
 
 (local
  (defthm dumb-signed-byte-p-guard-lemma
@@ -96,9 +99,6 @@
     "See Table 3-2 of Intel manual Volume 2 (Feb 2026)."))
 
   :returns (x86 x86p :hyp (x86p x86))
-
-  :guard-hints (("Goal" :in-theory (e/d (segment-base-and-bounds)
-                                        ())))
 
   :prepwork
   ((local
@@ -170,8 +170,7 @@
                                 (2 (n16-to-i16 bitOffset))
                                 (4 (n32-to-i32 bitOffset))
                                 (t (n64-to-i64 bitOffset))))
-               (bitOffset-int-abs (abs bitOffset-int))
-               (bitNumber (mod bitOffset-int-abs 8))
+               (bitNumber (mod bitOffset-int 8))
                (byte-addr (+ addr (floor bitOffset-int 8)))
                ((mv flg byte x86)
                 (if (signed-byte-p 64 byte-addr)
@@ -291,8 +290,7 @@
                                 (2 (n16-to-i16 bitOffset))
                                 (4 (n32-to-i32 bitOffset))
                                 (t (n64-to-i64 bitOffset))))
-               (bitOffset-int-abs (abs bitOffset-int))
-               (bitNumber (mod bitOffset-int-abs 8))
+               (bitNumber (mod bitOffset-int 8))
                (byte-addr (+ addr (floor bitOffset-int 8)))
                ((mv flg byte x86)
                 (if (signed-byte-p 64 byte-addr)
@@ -425,8 +423,7 @@
                                 (2 (n16-to-i16 bitOffset))
                                 (4 (n32-to-i32 bitOffset))
                                 (t (n64-to-i64 bitOffset))))
-               (bitOffset-int-abs (abs bitOffset-int))
-               (bitNumber (mod bitOffset-int-abs 8))
+               (bitNumber (mod bitOffset-int 8))
                (byte-addr (+ addr (floor bitOffset-int 8)))
                ((mv flg byte x86)
                 (if (signed-byte-p 64 byte-addr)
@@ -559,8 +556,7 @@
                                 (2 (n16-to-i16 bitOffset))
                                 (4 (n32-to-i32 bitOffset))
                                 (t (n64-to-i64 bitOffset))))
-               (bitOffset-int-abs (abs bitOffset-int))
-               (bitNumber (mod bitOffset-int-abs 8))
+               (bitNumber (mod bitOffset-int 8))
                (byte-addr (+ addr (floor bitOffset-int 8)))
                ((mv flg byte x86)
                 (if (signed-byte-p 64 byte-addr)
@@ -1259,14 +1255,25 @@
   :modr/m t
   :vex t
   :body
-  ;; placeholder
-  (b* ((operand-size (if (and (eql proc-mode #.*64-bit-mode*)
+
+  (b* ((64-bit-mode? (eql proc-mode #.*64-bit-mode*))
+
+       ;; VEX.W selects a 64-bit operand only in 64-bit mode.
+       ;; In other modes the operand is always 32 bits.
+       ;; The decoder requires VEX.R = VEX.X = 1 to distinguish
+       ;; the 3-byte VEX prefix from LES, so REX.R and REX.X are already 0.
+       ;; The zero REX byte further below also ignores VEX.B
+       ;; (see Intel manual Volume 2 Sections 2.3.5.2 to 2.3.5.4).
+       ;; The high bit of VEX.vvvv is ignored via the masking below
+       ;; (see Section 2.3.5.6).
+       (operand-size (if (and 64-bit-mode?
                               (eql (vex->w vex-prefixes) 1))
                          8
                        4))
 
        ((the (unsigned-byte 4) src1-index)
         (vex-vvvv-reg-index (vex->vvvv vex-prefixes)))
+       (src1-index (if 64-bit-mode? src1-index (loghead 3 src1-index)))
 
        (badlength? (check-instruction-length start-rip temp-rip 0))
        ((when badlength?)
@@ -1278,7 +1285,9 @@
                    (prefixes->adr prefixes)))
 
        (seg-reg (select-segment-register proc-mode p2 p4? mod r/m sib x86))
-       (rex-byte (rex-byte-from-vex-prefixes vex-prefixes))
+       (rex-byte (if 64-bit-mode?
+                     (rex-byte-from-vex-prefixes vex-prefixes)
+                   0))
 
        (inst-ac? t)
        ((mv flg0
@@ -1315,8 +1324,7 @@
        ;; SDM says AF and PF are undefined. Are they really undefined or just preserved?
        (undefined-flags (!rflagsbits->pf 1 (!rflagsbits->af 1 0)))
 
-       (x86 (!rgfi-size operand-size src1-index res 1 ;; fake rex-byte
-                        x86))
+       (x86 (!rgfi-size operand-size src1-index res rex-byte x86))
        (x86 (write-user-rflags output-rflags undefined-flags x86))
        (x86 (write-*ip proc-mode temp-rip x86)))
     x86))

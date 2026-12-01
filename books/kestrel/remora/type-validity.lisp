@@ -81,7 +81,7 @@
      by lifting atom types to scalar (i.e. zero-ranked) array types,
      our type validity rules are stricter,
      requiring the lifting to be explicit:
-     the explicit lifting can be performed as part of type inference.")
+     the explicit lifting is performed by validation.")
    (xdoc::p
     "Since nullary function types stand for their output types,
      we have a rule @('fun0') for nullary function types,
@@ -107,7 +107,14 @@
           (base-typep btype))
          (type-ok ivars tvars (type-base btype)))
 
-   ;; array and bracket types:
+   ;; scalar, array, and bracket types:
+
+   (scalar ((ispace-var-setp ivars)
+            (type-var-setp tvars)
+            (typep type)
+            (type-ok ivars tvars type)
+            (type-atom-kindp type))
+           (type-ok ivars tvars (type-scalar type)))
 
    (array ((ispace-var-setp ivars)
            (type-var-setp tvars)
@@ -325,7 +332,15 @@
              (type-ok ivars tvars (type-base btype)))
     :use (:instance type-ok-base (btype (base-type-fix btype))))
 
-  ;; array and bracket types:
+  ;; scalar, array, and bracket types:
+
+  (defruled type-ok-scalar!
+    (implies (and (type-ok ivars tvars type)
+                  (type-atom-kindp type))
+             (type-ok ivars tvars (type-scalar type)))
+    :use type-ok-scalar
+    :enable (ispace-var-setp-and-type-var-setp-when-type-ok
+             typep-when-type-ok))
 
   (defruled type-ok-array!
     (implies (and (type-ok ivars tvars type)

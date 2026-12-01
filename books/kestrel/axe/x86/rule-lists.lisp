@@ -375,6 +375,7 @@
     slice-of-read
     svblt-of-read-trim-arg2
     svblt-of-read-trim-arg3
+    read-when-not-posp-cheap ; needed for an AES example
 
     ;; we will just unroll read-chunks (at least for now):
     read-chunks-base
@@ -1277,11 +1278,13 @@
     ;;acl2::bvchop-of-logand-becomes-bvand ; now handled by convert-to-bv machinery
     ;;acl2::bvchop-of-logior-becomes-bvor
     ;;acl2::bvchop-of-logxor-becomes-bvxor
+    acl2::bvchop-of-logapp-becomes-bvcat
     acl2::bvchop-of-+-becomes-bvplus
 
     acl2::logapp-becomes-bvcat-bind-free-axe
     acl2::logtail-becomes-slice-bind-free-axe
     acl2::logtail-of-bvchop-becomes-slice ; todo: other way?
+    acl2::logtail-becomes-0-axe ; even better than a bv op, we get the constant 0
 
     ;; Can help get rid of an intervening ifix:
     acl2::integerp-of-logand
@@ -1372,7 +1375,10 @@
     acl2::bvminus-cancel-axe ; build these 4 in deeper? ; this is because we are not rewriting bvminus away
     acl2::cancel-bvplus-arg-of-nil ; must have these if we have bvminus-cancel-axe
     acl2::cancel-bvplus-arg-left
-    acl2::cancel-bvplus-arg-right))
+    acl2::cancel-bvplus-arg-right
+
+    acl2::bvcat-tighten-upper-size-axe ; this is in amazing-rules-bv, but maybe including that here is too scary
+    ))
 
 ;; ;not used?
 ;; (defund canonical-address-rules ()
@@ -2124,7 +2130,7 @@
 
     ;; some of these might become unnecesary after we switch to hiding the signed values
     ;x86isa::add-to-*ip-of-*64-bit-mode*-safe
-    x86isa::canonical-address-p-+-signed-byte-p-16-is-signed-byte-p-64 ; could generalize
+    x86isa::signed-byte-p-64-of-+-when-canonical-address-p-and-signed-byte-p-16 ; could generalize
     ;;acl2::logext-of-plus-of-logext
     ;;write-of-logext-arg2
     ;;set-rip-of-+-of-logext
@@ -6612,6 +6618,13 @@
 ;; Only unroll if nothing else works
 (set-axe-rule-priority acl2::bv-array-read-chunk-little-unroll 1)
 
+;; These can be slow (due to calling SMT), so we try these after other
+;; bv-array-read rules that might be cheaper (e.g., ones based on the bit width
+;; of the index term):
+(set-axe-rule-priority acl2::bv-array-read-shorten-when-in-first-half-smt 1)
+(set-axe-rule-priority acl2::bv-array-read-shorten-when-in-second-half-smt 1)
+
 ;; so these are tried after the rules that discard entire halves of the array:
-(set-axe-rule-priority acl2::bv-array-read-shorten-when-not-max-smt 1)
-(set-axe-rule-priority acl2::bv-array-read-shorten-when-not-zero-smt 1)
+;; TODO: Consider chopping off more than 1 element at a time
+(set-axe-rule-priority acl2::bv-array-read-shorten-when-not-max-smt 2)
+(set-axe-rule-priority acl2::bv-array-read-shorten-when-not-zero-smt 2)

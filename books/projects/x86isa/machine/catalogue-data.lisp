@@ -145,20 +145,14 @@
 (def-sdm-instruction-section "5.1.16 BMI1 and BMI2 Instructions"
   :mnemonics '(ANDN BEXTR BLSI BLSMSK BLSR BZHI LZCNT MULX PDEP PEXT RORX SARX
                     SHLX SHRX TZCNT)
-  :doc "<p>Most of these are unimplemented. Many of them are VEX encoded but
-  operate on GPRs.</p>
+  :doc "<p>Many of these instructions are VEX encoded but operate on GPRs.
+  The following are unimplemented.</p>
 <ul>
-<li>LZCNT -- leading zero count</li>
-<li>ANDN -- logical AND NOT</li>
 <li>BLSMSK, BLSR -- operations involving lowest set bit</li>
 <li>BZHI -- zero bits left of an index</li>
 <li>PDEP/PEXT -- bitmask deposit/extract</li>
 <li>BEXTR -- bit field extract</li>
-<li>MULX -- multiply without affecting flags</li>
-<li>RORX -- rotate without affecting flags</li>
-</ul>
-<p>The ones that are implemented are TZCNT (trailing 0 count) and shifts without
-  affecting flags (SARX, SHLX, SHRX).</p>")
+</ul>")
 
 ;; (def-sdm-instruction-section "5.1.16.1 Detection of VEX-Encoded GPR Instructions, LZCNT, TZCNT, and PREFETCHW")
 
@@ -1065,7 +1059,7 @@ VMFUNC
   :doc "<p>Not yet included in opcode maps</p>")
 
 (def-sdm-instruction-section "5.27 Control Transfer Terminating Instructions"
-  :mnemonics '(ENDBR32/ENDBR64))
+  :mnemonics '(ENDBR32 ENDBR64))
 
 (def-sdm-instruction-section "5.28 Intel(R) AMX Instructions"
   :mnemonics nil

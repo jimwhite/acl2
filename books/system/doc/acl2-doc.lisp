@@ -10118,7 +10118,7 @@ and @(tsee include-book)"
  @({
  (encapsulate (((g *) => *))
    (local (defun g (x) (acl2-count x)))
-   (defun f (x) 
+   (defun f (x)
      (declare (xargs :measure (g x)))
      (if (consp x) (f (cdr x)) x)))
  })
@@ -10197,7 +10197,7 @@ and @(tsee include-book)"
  (encapsulate (((g *) => *))
    (local (defun g (x) (acl2-count x)))
    (defun g2 (x) (g x))
-   (defun f (x) 
+   (defun f (x)
      (declare (xargs :measure (g2 x)))
      (if (consp x) (f (cdr x)) x)))
  })")
@@ -13177,7 +13177,9 @@ way to split up large ACL2 developments into separate modules."
   :long "<p>This is a system function that determine whether a failed match of
   a monitored rule constitutes a near miss.</p>
 
-  <p><b>Note:</b>This function is attachable (see @(see defattach)).</p>
+  <p><b>Note:</b>This function is attachable (see @(see defattach)).  See @(see
+  monitor), specifically the section &ldquo;Criteria for Breaks&rdquo;, for the
+  default behavior of this function when monitoring a rule.</p>
 
   @({
   General Form:
@@ -19471,7 +19473,7 @@ subtree of X with T, without duplication.</p>
   (count #\\D \"DabcDefcDe\" :start 1 :end 5) ; = 1
   (count #\\D \"DabcDefcDe\" :start 1 :end 4) ; = 0
   (count #\\z \"DabcDefcDe\")                 ; = 0
-  (count '(a b) '(17 (a b) 23 (a b) (c d)))   ; = 2
+  (count 'a '(17 a 23 a (c d)))               ; = 2
 
   General Form:
   (count item sequence &key start end)
@@ -19481,7 +19483,10 @@ subtree of X with T, without duplication.</p>
  @('sequence').  The @(see guard) for calls of @('count') (which is actually a
  macro in ACL2) specifies that @('sequence') is a string or a true-list, and
  that @('start'), which defaults to 0, and @('end'), which defaults to the
- length of @('sequence'), are valid indices into sequence.</p>
+ length of @('sequence'), are valid indices into sequence.  If @('sequence') is
+ a list, then the guard also specifies that either @('item') or every member of
+ @('sequence') satisfies @(tsee eqlablep), since Common Lisp's @('count')
+ compares using @(tsee eql).</p>
 
  <p>See any Common Lisp documentation for more information about @('count'),
  which is a Common Lisp utility.  At this time ACL2 does not support keyword
@@ -22321,6 +22326,18 @@ href='http://www.cs.utexas.edu/users/moore/classes/index.html'>here</a>.</li>
  unless you get an error pertaining to @('with-global-stobj').  For relevant
  documentation see @(see with-global-stobj), specifically the section on
  ``Constrained Functions and Defattach''.</p>
+
+ <p>The notion of @(see invariant-risk) must be preserved through attachments.
+ Enforcement of this requirement can produce the following error message.</p>
+
+ @({
+ ACL2 Error in ( DEFATTACH F G):  The function G is an illegal attachment
+ for F, because G has invariant-risk but F was not introduced with a
+ specification of :INVARIANT-RISK T.  See :DOC defattach.
+ })
+
+ <p>See @(see invariant-risk) for how the use of @(':invariant-risk t') in a
+ function's @(see signature) can avoid this error.</p>
 
  <p>We conclude with an example promised above, showing why it is necessary in
  general to unattach all function symbols in an existing attachment nest when
@@ -31921,11 +31938,12 @@ ld) and @(tsee include-book)"
   (ec-call (fn term1 ... termk) :dfs-in 'dfs-in :dfs-out dfs-out)
  })
 
- <p>where @('fn') is a known function symbol other than those in the list that
- is the value of the constant @('*ec-call-bad-ops*').  (But see the Note on
- Inlining below for an exception pertaining to inlining.)  In particular,
- @('fn') is not a macro.  The second form is only relevant for those who use
- @(see df)s and is discussed at the end of this topic.</p>
+ <p>where @('fn') is a known function symbol that is not in the list value of
+ the constant @('*ec-call-bad-ops*') and is not locally bound by @(tsee
+ flet).  (But see the Note on Inlining below for an exception pertaining to
+ inlining.)  In particular, @('fn') is not a macro.  The second form is only
+ relevant for those who use @(see df)s and is discussed at the end of this
+ topic.</p>
 
  <p>Semantically, @('(ec-call (fn term1 ... termk))') equals @('(fn term1
  ... termk)').  However, this use of @('ec-call') has two effects.</p>
@@ -32278,6 +32296,9 @@ ld) and @(tsee include-book)"
  functions to consider memoizing.  Perhaps ACL2 users will contribute further
  documentation on which system functions to memoize for efficiency.</p>
 
+ <p>See @(see induction-coarse-v-fine-grained) for how to control induction
+ schemes to speed up proofs.</p>
+
  <p>The following may be helpful at the level of book certification, and are
  discussed in :doc certify-book-debug.</p>
 
@@ -32286,6 +32307,9 @@ ld) and @(tsee include-book)"
  (set-bad-lisp-consp-memoize nil)
  (set-inhibit-output-lst '(proof-tree event))
  })
+
+ <p>See also @(see fast-cert) for a way to speed up book certification during
+ development of a set of books.</p>
 
  <h3>Programming efficiency</h3>
 
@@ -36818,7 +36842,12 @@ ld) and @(tsee include-book)"
  @('nil'), respectively.  A value of @(':same') for @(':forcep') means that
  forcing will be allowed if and only if it is allowed in the current rewriting
  environment; see @(see force).  A value of @('t') or @('nil') for @(':forcep')
- overrides this default and allows or disallows forcing, respectively.  By
+ overrides this default and allows or disallows forcing, respectively.  When
+ @(':forcep') is @('nil') and no tag-tree is returned, a result that depends
+ on hypotheses forced earlier (for example, by @(see forward-chaining)) is
+ replaced by a trivial one: no type information for @('mfc-ts'), the
+ (instantiated) input term for @('mfc-rw') and @('mfc-rw+'), and @('nil') for
+ @('mfc-ap') and @('mfc-relieve-hyp').  By
  default these functions return a single value, @('val'), but if @(':ttreep')
  is @('t') then they return @('(mv val ttree)'), where @('ttree') is the
  tag-tree (see @(see ttree)) returned by the indicated operation, with an input
@@ -44006,6 +44035,9 @@ current fast alists."
  prove theorems, which includes some discussion of generalization.</p>")
 
 (defxdoc generalized-booleans
+
+; Warning: Keep this in sync with books/system/tests/generalized-booleans.lisp.
+
   :parents (common-lisp)
   :short "Potential soundness issues related to ACL2 predicates"
   :long "<p>The discussion below outlines a potential source of unsoundness in
@@ -44075,7 +44107,6 @@ current fast alists."
   char>=
   characterp
   consp
-  digit-char-p
   endp
   eq
   eql
@@ -44093,10 +44124,6 @@ current fast alists."
   rationalp
   standard-char-p
   string-equal
-  string<
-  string<=
-  string>
-  string>=
   stringp
   subsetp
   symbolp
@@ -46124,8 +46151,6 @@ current fast alists."
  <ul>
 
  <li>Eric Smith (@('eric.smith@kestrel.edu'))</li>
-
- <li>David Rager (@('ragerdl@gmail.com'))</li>
 
  <li>Sol Swords (@('sswords@gmail.com'))</li>
 
@@ -52566,7 +52591,7 @@ tables in the current Hons Space."
  <p>While the community is invited to submit contributions to the <see
  topic='@(url community-books)'>Community Books</see>, source files outside of
  the @('books/') directory should not be modified, except by system
- maintainers.</p>
+ maintainers and those who have been granted permission explicitly.</p>
 
  <p>Suggestions for system changes can be emailed to <a
  href='mailto:kaufmann@cs.utexas.edu'>Matt Kaufmann</a>. (Prospective system
@@ -52658,7 +52683,6 @@ tables in the current Hons Space."
  individuals:</p>
  <ul>
    <li>Eric Smith (@('eric.smith@kestrel.edu'))</li>
-   <li>David Rager (@('ragerdl@gmail.com'))</li>
    <li>Sol Swords (@('sswords@gmail.com'))</li>
  </ul>
 
@@ -59571,13 +59595,17 @@ tables in the current Hons Space."
  })
 
  <p>Such warnings indicate potential slowdown due to aggressive protection by
- ACL2 against either:</p>
+ ACL2 against any of the following:</p>
 
  <ul>
 
- <li>writing a value of the wrong type to a @(see stobj) field; or</li>
+ <li>writing a value of the wrong type to a @(see stobj) field;</li>
 
- <li>performing an out-of-bounds write to an ACL2 @(see array).</li>
+ <li>performing an out-of-bounds write to an ACL2 @(see array); or</li>
+
+ <li>calling an exported function of an abstract stobj (see @(tsee
+ defabsstobj)) that updates that stobj, on arguments that fail to satisfy its
+ @(see guard).</li>
 
  </ul>
 
@@ -59652,7 +59680,38 @@ tables in the current Hons Space."
  Rather than removing invariant-risk checking for <i>all</i> functions at
  runtime with @(tsee set-check-invariant-risk), it is probably much safer to
  remove it only for the functions in a given book or @(tsee encapsulate) event.
- See @(see set-register-invariant-risk) for how to do that.</p>")
+ See @(see set-register-invariant-risk) for how to do that.</p>
+
+ <h3>Interaction with Attachments</h3>
+
+ <p>When you invoke @(tsee defattach), say, @('(defattach f g)'), you might see
+ the following error.</p>
+
+ @({
+ ACL2 Error in ( DEFATTACH F G):  The function G is an illegal attachment
+ for F, because G has invariant-risk but F was not introduced with a
+ specification of :INVARIANT-RISK T.  See :DOC invariant-risk.
+ })
+
+ <p>The workaround is to specify @(':invariant-risk t') in the @(tsee
+ encapsulate) event that introduces @('f'), specifically, in the signature for
+ @('f'); see @(see signature).  For example:</p>
+
+ @({
+ (encapsulate
+   (((f * st) => st :invariant-risk t ...))
+   (local (defun f (v st) ...)))
+ })
+
+ <p>The @('defattach') example above illustrates the case that the proposed
+ attachment @('g') has @(see invariant-risk), for example because it updates a
+ @(see stobj) field that has a non-trival type; see @(see invariant-risk).  The
+ concern is that a @(see program)-mode function call will lead to an ill-@(see
+ guard)ed call of @('f') that leads to an ill-guarded call of @('g') that
+ violates an invariant.  When the signature of a function symbol @('f')
+ includes @(':invariant-risk t'), ACL2 makes a note that @('f') has
+ invariant-risk, which allows @('f') to receive an attachment that has
+ invariant-risk (@('g'), in our example).</p>")
 
 (defxdoc invariant-risk-details
   :parents (invariant-risk)
@@ -74528,7 +74587,7 @@ it."
 
  @({
  (defun fn-limit (x1 ... xn limit)
-   (declare ...) ; optional, as usual for defun ; ;
+   (declare ...) ; optional, as usual for defun
    (if (zp limit)
        <base>
      (let ((limit (1- limit)))
@@ -74544,7 +74603,10 @@ it."
  @('<body>') is converted to a translated term (see @(see term)).  In other
  words, the translation of @('<body>') must have the property that the limit
  variable only occurs in recursive calls, and in those calls it occurs exactly
- as the final argument and not in any other arguments.</p>
+ as the final argument and not in any other arguments.  (There are two
+ additional, perhaps obscure restrictions: the body of @('fn-limit') must not
+ use @(tsee ec-call) on any recursive call of that function, and @('fn-limit')
+ must not have @(tsee xargs) specifying @(':loop$-recursion t').)</p>
 
  <p>Such use of a ``limit'' argument to obtain termination is an old trick that
  pre-dates ACL2.  Such ``limited'' functions have traditionally often been
@@ -109547,9 +109609,9 @@ it."
 ; When a DECLARE form is for a symbol that matches a key of
 ; *acceptable-dcls-alist* except for being in the wrong package, the error
 ; message adds a note to that effect.  Thanks to Eric McCarthy for supplying a
-; fix, which he produced with the assistance of Claude Code.  Also thanks to
-; Grant Jurgensen for supplying an example that led to this improvement, and to
-; the participants in a Zulip chat on the topic (those two and Eric Smith,
+; fix, which he produced with the assistance of AI.  Also thanks to Grant
+; Jurgensen for supplying an example that led to this improvement, and to the
+; participants in a Zulip chat on the topic (those two and Eric Smith,
 ; Alessandro Coglio, and Sol Swords).
 
 ; Fixed a low-level bug in equational-polyp-ok that prevented building ACL2
@@ -109992,7 +110054,7 @@ it."
 ; Fixed a minor efficiency issue (incorrect hint in cons-with-hint) in
 ; fix-export-updaters1.
 
-; Fixed some bugs found by Claude AI and passed along by Eric Smith.
+; Fixed some bugs found by AI and passed along by Eric Smith.
 ; - bugs in fmt strings/args
 ; - a bug involving defchoose in tools/with-supporters.lisp
 ; - minor bugs in a couple of error messages in source functions
@@ -110014,39 +110076,37 @@ it."
 
 ; When translating an expression (mv ... (<x> ...) ...), if <x> was not a
 ; symbol, then a raw Lisp error occurred.  This has been fixed.  Thanks to Eric
-; Smith for passing along this issue from Anthropic's Claude.
+; Smith for passing along this issue from AI.
 
 ; Function filter-disabled-expand-terms was missing a recursive call, albeit in
 ; a case that might well be impossible.  We now cause a hard error in that
 ; case, where a comment explains the situation.  Thanks to Eric Smith for
-; passing along a comment from Anthropic's Claude leading to this change.
+; passing along a comment from AI leading to this change.
 
 ; Fixed function pc-command-table-guard to guard its call of function-symbolp
 ; properly.  The missing symbolp test showed up in a raw Lisp error when
 ; evaluating (table pc-command-table 3 3).  Thanks to Eric Smith for passing
-; along a comment from Anthropic's Claude leading to this change.
+; along a comment from AI leading to this change.
 
 ; Added a table guard to untrans-table.  Thanks to Eric Smith for passing along
-; the following example from Anthropic's Claude.
+; the following example from AI.
 ;   (table untrans-table 'binary-append 3)      ; accepted, no complaint
 ;   (thm (equal (append x y) (append y x)))     ; -> Memory fault
 
 ; Fixed a bug in low-level system function all-vars1!, which is probably not
 ; observable in normal ACL2 usage.  See the discussion in
 ; https://github.com/acl2/acl2/pull/2047.  Thanks to Eric Smith for getting
-; this bug reported from Anthropic's Claude and then fixing it.
+; this bug reported from AI and then fixing it.
 
 ; The bug fix for compress1 in which "recompression was required" caught an
 ; ill-formed call of compress1 in ACL2 source function accessor-array, which
 ; has been fixed.
 
 ; Avoided a generic make-event error message when verify-termination gives an
-; error.  Thanks to Eric Smith for reporting this bug found by Anthropic's
-; Claude.
+; error.  Thanks to Eric Smith for reporting this bug found by AI.
 
 ; Improved error reporting from unexpected calls of system function
-; recover-defs-lst.  Thanks to Eric Smith for reporting this bug found by Anthropic's
-; Claude.
+; recover-defs-lst.  Thanks to Eric Smith for reporting this bug found by AI.
 
 ; Clarified an error message produced by source function
 ; translate11-lambda-object in the case of a LAMBDA object, when some TYPE
@@ -110058,15 +110118,15 @@ it."
 ; need for a theorem F-IS-G, rather than |F-is-G|.  The error message also
 ; notes that the supporting theorem must be admitted non-locally.
 
-; Made several proof-builder variables and functions untouchable, which can
-; avoid soundness bugs.  For examples see community book
-; system/tests/proof-builder-untouchables.lisp.  Thanks to Eric Smith for
-; passing along this issue from Anthropic's Claude.
+; Made several variables and functions untouchable, in particular pertaining to
+; the proof-builder, which can avoid soundness bugs.  For a few examples see
+; community book system/tests/proof-builder-untouchables.lisp.  Thanks to Eric
+; Smith for passing along this issue from AI.
 
 ; Tweaked the definition of built-in function ev-fncall-rec-logical by adding
 ; ec-call wrappers.  See that definition, in ACL2 source file
 ; @('translate.lisp'), for a Lisp comment providing further explanation.
-; Thanks to Eric Smith for passing along this issue from Anthropic's Claude.
+; Thanks to Eric Smith for passing along this issue from AI.
 
 ; Improved error messages from attempts to add :type-set-inverter rules, in
 ; particular when the user has swapped the orientation of the equality.
@@ -110078,20 +110138,33 @@ it."
 ; visible effects of these bugs using ACL2 Version_8.7, so they may not have
 ; been bugs at that point; but we induced their visible effects (as illustrated
 ; in the above book) as recently as 10/5/2026.  Thanks to Eric Smith for
-; passing along this issue from Anthropic's Claude.
+; passing along this issue from AI.
 
 ; Improved the code for bogus-exported-compliants, mostly to make the code
 ; cleaner though this could also improve its efficiency.
 
-; Claude has reported that aref1 is guilty of causing an invariant-risk
-; violation.  A new comment in *boot-strap-invariant-risk-alist* explains why
-; this is not the case.
+; AI has reported that aref1 is guilty of causing an invariant-risk violation.
+; A new comment in *boot-strap-invariant-risk-alist* explains why this is not
+; the case.
 
 ; String-downcase had a patch for some SBCL versions prior to SBCL 2.4.6, to
 ; fix downcasing when the string contains (code-char 192) so that this
 ; character is replaced by (code-char 224).  But that patch (specifically,
 ; source function string-downcase-sbcl) had a bug, which has been fixed.
 ; Thanks to Eric McCarthy for finding a bug in our initial fix.
+
+; Fixed a soundness bug involving unadvertised system utility with-debug, by
+; preventing it from exploiting the use of load-time-value to do unsound raw
+; Lisp evaluation at compile time.  See
+; books/system/tests/with-debug-untranslated-args.lisp.  Thanks to Eric Smith
+; for passing along this bug from AI.
+
+; State global in-verify-flg is the ld-level when inside verify, as before.
+; But now it is t instead of nil when inside the proof-builder but not inside
+; verify.  New function (in-verify state) uses in-verify-flg to recognize when
+; we are inside verify.  These changes support the release note item on
+; disallowing the use of verify or retrieve inside the proof-builder (whether
+; or not inside verify).
 
   :parents (release-notes)
   :short "ACL2 Version  8.8 (xxx, 20xx) Notes"
@@ -110131,7 +110204,7 @@ it."
  new function, @('weak-runep'), which checks that the keyword specifies one of
  the known @(see rule-classes).  This can catch typos such as @('(:definiitioon
  foo)').  Thanks to Eric Smith for the idea, which was brought to his attention
- by Claude Code.</p>
+ by AI.</p>
 
  <p>Improved an error message printed after a hard error that is encountered
  during macroexpansion.  Now, that message suggests to look <i>above</i> for an
@@ -110141,8 +110214,8 @@ it."
 
  <p>Improved error messages for ill-formed first and second arguments of @(tsee
  defund), @(tsee defun-nx), and @(tsee defund-nx).  The case of @('defund-nx')
- was reported by Claude Code as showing no error message at all, for example
- when evaluating the form, @('(defund-nx 42 (x) x)').  Thanks to Eric Smith for
+ was reported by AI as showing no error message at all, for example when
+ evaluating the form, @('(defund-nx 42 (x) x)').  Thanks to Eric Smith for
  bringing these to our attention.</p>
 
  <p>Improved the @(see guard), as well as the guard violation message, for
@@ -110168,6 +110241,12 @@ it."
  first section on Bug Fixes below, that pertains to soundness bugs fixed by
  changes to the raw Lisp definitions of the above-mentioned symbols in the
  @('\"ACL2\"') package.</p>
+
+ <p>The default test for @(tsee search) is now @(tsee eql) instead of @(tsee
+ equal).  ALthough @(':test equal') is supported, a @(see guard) requires that
+ if so and if two lists are supplied, then at least one of those lists must
+ satisfy @(tsee eqlable-listp).  See the release note item below about a fix
+ for a soundness bug in @(tsee search).</p>
 
  <h3>New Features</h3>
 
@@ -110202,10 +110281,9 @@ it."
  <h3>Bug Fixes From AI via Eric Smith</h3>
 
  <p><i>The bugs described in this section were all reported by Eric Smith, who
- used Anthropic's Claude to find the bugs.  We thank Eric for his persistence
- and skilled queries of Claude, and for filtering out false positives.  (There
- are also some Claude-inspired fixes in other sections besides bug
- fixes.)</i></p>
+ used AI to find the bugs.  We thank Eric for his persistence and skilled
+ queries of AI, and for filtering out false positives.  (There are also some
+ AI-inspired fixes in other sections besides bug fixes.)</i></p>
 
  <p>As noted in the section above on Changes to Existing Features, ACL2 symbols
  @(tsee abs), @(tsee code-char), @(tsee coerce), @(tsee expt), and @(tsee
@@ -110261,6 +110339,14 @@ it."
  instantiating the constraints.  See the comment in
  @('remove-capture-in-constraint-lst').</p>
 
+ <p>Applied AI-suggested fix (slightly modified) to eliminate a soundness bug
+ in could occur (in SBCL and perhaps other host Lisps) after undoing a
+ definition of a function with @(see df) inputs or outputs, for example by
+ using @(tsee ubt!)  after a redefinition (see @(see ld-redefinition-action)):
+ functions compiled later could rely on the double-float types of the undone
+ definition.  For an example, see @(see community-book)
+ @('system/tests/undone-df-redefinition.lisp').</p>
+
  <p>A soundness bug was caused by function @(tsee df-string) due to the
  distinction in raw Lisp between 0.0 and -0.0.  See @(see community-book)
  @('system/tests/df-negative-zero.lisp').</p>
@@ -110310,13 +110396,27 @@ it."
  *boole-set* x y)') to be @('1') instead of the correct value, @('-1').  See
  @(see community-book) @('system/tests/boole-set.lisp').</p>
 
+ <p>Applied (and checked) AI-suggested fix to eliminate a soundness bug that
+ could apply a @(':')@(tsee type-prescription) rule without a @(see
+ forcing-round) for a @(see force)d hypothesis, when a free variable in a later
+ hypothesis had more than one possible binding.  For an example, see @(see
+ community-book)
+ @('system/tests/type-prescription-free-var-forced-hyp.lisp').</p>
+
  <p>Fixed an assertion failure that could occur when an accessor call in a
  @(tsee stobj-let)'s bindings was on a quoted non-numeric index.  As part of
  the fix, extended a guard optimization for constant indices from just the
  numeric case.</p>
 
+ <p>Applied (and checked) AI-suggested fix to eliminate a soundness bug in
+ @(tsee count), which in @(see guard)-verified code compared list members to
+ the item using @(tsee eql), although its logical definition uses @(tsee
+ equal).  The guard of @('count') on a list now requires that the item or every
+ member of the list satisfies @(tsee eqlablep).  For an example, see @(see
+ community-book) @('system/tests/count-eql-vs-equal.lisp').</p>
+
  <p>Checks were improved to avoid raw Lisp errors in the following situations.
- (Aside: Claude reported, for the first two: &ldquo;Four subagents tested ~270
+ (Aside: AI reported, for the first two: &ldquo;Four subagents tested ~270
  malformed inputs across nearly every ACL2 event type.... Out of ~270 tests,
  only 2 bugs were found&rdquo;.)</p>
 
@@ -110334,7 +110434,7 @@ it."
 
  <p>Fixed many dozens of typos in comments and error messages.</p>
 
- <p>Applied fixes from Claude for bugs in the raw Lisp definitions supporting
+ <p>Applied fixes from AI for bugs in the raw Lisp definitions supporting
  @(tsee mfc-rw+) and @(tsee mfc-relieve-hyp).</p>
 
  <p>Fixed a bug that could mangle messages from @(tsee theory-invariant) @(see
@@ -110369,6 +110469,11 @@ it."
  recompression was required but was not performed.  See @(see community-book)
  @('system/tests/compress1-length-bug.lisp').</p>
 
+ <p>Applied (and checked) AI-suggested fix to eliminate a soundness bug in
+ @(tsee maybe-flush-and-compress1), which could return an array updated by
+ @(tsee aset1) without compressing it.  For an example, see @(see
+ community-book) @('system/tests/maybe-flush-and-compress1-aset1.lisp').</p>
+
  <p>Fixed a soundness bug caused by failing to account for @(see
  invariant-risk) for function calls inside calls of @(tsee loop$).  See @(see
  community-book) @('system/tests/loop-invariant-risk.lisp').</p>
@@ -110380,8 +110485,8 @@ it."
  <p>Fixed a soundness bug due to careless generation of a fresh variable, in
  particular when supporting the processing of a @(':')@(tsee
  compound-recognizer) rule.  Thanks to Eric McCarthy and Jim McDonald for an
- idea leading to Eric Smith's prompt to Claude.  For an example of the issue,
- see @(see community-book) @('system/tests/cr-empty.lisp').</p>
+ idea leading to Eric Smith's prompt to AI.  For an example of the issue, see
+ @(see community-book) @('system/tests/cr-empty.lisp').</p>
 
  <p>Fixed a soundness bug that could occur when a type declaration has the form
  @('(type (or t <type>) <var>)').  For an example, see @(see community-book)
@@ -110397,6 +110502,11 @@ it."
  <p>Fixed a soundness bug due to allowing @(tsee double-float) type @(see
  declaration)s that were not at the top level.  For an example, see @(see
  community-book) @('system/tests/double-float-type-is-atomic.lisp').</p>
+
+ <p>Applied (and checked) AI-suggested fix to eliminate a soundness bug that
+ allowed a variable representing a @(see df) to be used as an ordinary object
+ in the body of an @(tsee flet) or @(tsee macrolet) form.  For an example, see
+ @(see community-book) @('system/tests/df-in-flet-macrolet-body.lisp').</p>
 
  <p>Improved error messages from @(tsee verify-termination) in two situations:
  when the function symbol is built in without a defining event (like @('car'));
@@ -110434,7 +110544,7 @@ it."
  @('system/tests/meta-extract-relieve-hyp.lisp').</p>
 
  <p>Fixed a @(see tau-system) bug that could produce a raw Lisp error.  Thanks
- to Stephen Westfold for passing along Claude's fix along with the following
+ to Stephen Westfold for passing along AI's fix along with the following
  example, which exhibited the bug.</p>
 
  @({
@@ -110458,6 +110568,19 @@ it."
  of governing IF-tests.)  For an example, see @(see community-book)
  @('system/tests/proof-builder-assumptions-contradiction.lisp').</p>
 
+ <p>Fixed a soundness bug in the use of @(see meta-extract) hypotheses, which
+ trusted results of @(tsee mfc-ts), @(tsee mfc-rw), @(tsee mfc-rw+), @(tsee
+ mfc-relieve-hyp), and @(tsee mfc-ap) that could depend on @(see force)d
+ hypotheses (for example, from @(see forward-chaining) rules) that were never
+ proved.  Now those functions avoid such results when called with @(':forcep
+ nil').  For an example, see @(see community-book)
+ @('system/tests/meta-extract-forced-context.lisp').  Note: The fixes were
+ vetted by an ACL2 maintainer but were made entirely by AI (including this
+ release note before the present sentence, and including updating the
+ documentation for @(see extended-metafunctions)), the only change being to
+ convert the new function @('mfc-forced-ttreep') from a raw Lisp function to a
+ @(see program)-mode function (without changing its @('defun') form).</p>
+
  <p>Fixed a soundness bug by adding the following restriction on @(tsee
  stobj-let) forms: the parent @(see stobj) must not belong to the list of
  producer variables.  For a relevant example, see @(see community-book)
@@ -110473,14 +110596,21 @@ it."
  be specified for an exported function.  For an example, see @(see
  community-book) @('system/tests/protect-congruent-stobj.lisp').</p>
 
- <p>Fixed several bugs with @('do$') that manifested themselves differently
- but were all caused by the same flaw.  The sixth argument of @('do$') is
+ <p>Applied (and checked) AI-suggested fix to eliminate a soundness bug caused
+ by failing to account for @(see invariant-risk) when a @(':')@(tsee program)
+ mode function calls an exported function of an abstract @(see stobj) (see
+ @(tsee defabsstobj)) outside that function's @(see guard).  For an example,
+ see @(see community-book)
+ @('system/tests/absstobj-export-invariant-risk.lisp').</p>
+
+ <p>Fixed several bugs with @('do$') that manifested themselves differently but
+ were all caused by the same flaw.  The sixth argument of @('do$') is
  irrelevant to its value and was supposed to be used only to print a certain
  runtime hard error.  But several other utilities in our source code treated
  the sixth argument as meaningful and this opened up the possibility that a
  user could supply bogus information in that argument.  At least one such
- exploit allowed Claude to construct a proof of @('nil').  The (mis-)uses of
- the sixth argument have been eliminated.</p>
+ exploit allowed AI to construct a proof of @('nil').  The (mis-)uses of the
+ sixth argument have been eliminated.</p>
 
  <p>Fixed a bug in the compilation of @('do$') loops that allowed the
  compilation of an @('mv-setq') to reassign a @('let')-bound variable due to
@@ -110488,8 +110618,8 @@ it."
  the vector of results computed by the body of the @('mv-setq') expression.
  See the comment in @('cmp-do-body') for an example.  The guard-verified
  logical definition returns a different result than the compiled raw lisp code
- due to this variable capture..  Claude then exploited this bug to prove
- @('nil') using a metafunction.  See @(see community-book)
+ due to this variable capture..  AI then exploited this bug to prove @('nil')
+ using a metafunction.  See @(see community-book)
  @('system/tests/do-mv-capture.lisp').</p>
 
  <p>Fixed a bug in the generation of termination conditions for functions
@@ -110580,10 +110710,32 @@ it."
  well-founded-relation) rule.  See @(see community-book)
  @('system/tests/wfr-two-domains.lisp').</p>
 
+ <p>Applied (and checked) AI-suggested fix to eliminate a soundness bug
+ involving a failed @(tsee include-book) of a book defining a @(see stobj) with
+ the same name as an existing non-executable stobj: a later @(tsee defstobj)
+ event with a field of that stobj type could use the recognizer or creator of
+ the book's stobj.  For an example, see @(see community-book)
+ @('system/tests/failed-include-stobj-discriminator.lisp').</p>
+
+ <p>Applied (and checked) AI-suggested fix to eliminate a soundness bug based
+ on a failed @(tsee include-book) of a book containing a different definition
+ of an existing function whose calls are inlined (as with @(tsee
+ defun-inline)): functions compiled later could inline the book's definition
+ instead of the existing one.  For an example, see @(see community-book)
+ @('system/tests/failed-include-inline-expansion.lisp').</p>
+
+ <p>Applied (and checked) AI-suggested fix to eliminate a soundness bug based
+ on undoing (for example, with @(tsee ubt!)) a redefinition (see @(see
+ ld-redefinition-action)) of a function whose calls are inlined (as with @(tsee
+ defun-inline)): functions compiled later could inline the undone definition.
+ For an example, see @(see community-book)
+ @('system/tests/undone-inline-redefinition.lisp').</p>
+
  <p>A soundness bug in the code the @(see tau-system) uses to put @('IF')-terms
  into conjunctive or disjunctive normal form, @('cnf-dnf') was fixed.  See
- @('system/tests/tau-cnf-dnf-sign.lisp') and
- @('system/tests/tau-cnf-dnf-not-cnfp.lisp').</p>
+ @('system/tests/tau-cnf-dnf-sign.lisp'),
+ @('system/tests/tau-cnf-dnf-not-cnfp.lisp'), and
+ @('system/tests/tau-cnf-dnf-not-cnfp-v2.lisp').</p>
 
  <p>A soundness bug was fixed in @('tau-term') due to passing the wrong
  arguments into the code that applies form 2 signature rules.  See
@@ -110599,6 +110751,13 @@ it."
  if a complex rational was passed into a function expecting a rational.  The
  bug has been fixed.  See @('system/tests/tau-put-complex-evg.lisp').</p>
 
+ <p>Applied (and checked) AI-suggested fix to eliminate a soundness bug that
+ allowed an @(tsee encapsulate) event to export a bogus @(':')@(tsee
+ guard-theorem) that depends on properties @(see local) to the @('encapsulate')
+ event through a type @(see declaration) under @(':split-types t') or through
+ the @(':guard') of a @(tsee loop$) expression.  For an example, see @(see
+ community-book) @('system/tests/encapsulate-split-types-loop-guard.lisp').</p>
+
  <p>Fixed a soundness bug caused by a bogus @(':')@(tsee termination-theorem)
  exported from an @(tsee encapsulate) event due to its dependence on properties
  @(see local) to the @('encapsulate') event.  See @(see bogus-measure) and see
@@ -110608,12 +110767,28 @@ it."
  are @('hash-table') or @('stobj-table') fields.  For an example see @(see
  community-book) @('system/tests/ht-congruent-flush.lisp').</p>
 
+ <p>Applied (and checked) AI-suggested fix to eliminate a soundness bug that
+ could allow a @(see memoize)d function to return a stale value after undoing a
+ @(see stobj) that was used as a key in a @(see stobj-table), for example when
+ a @(see local) @(tsee defstobj) event in an @(tsee encapsulate) event was
+ discarded.  For an example, see @(see community-book)
+ @('system/tests/undone-stobj-table-key-memoize.lisp').  The fix is to clear
+ memoized values (with @(see clear-memoize-tables)); and a warning is issued
+ when that happens; see @(see stobj-table), specifically its final remark, for
+ relevant discussion.</p>
+
  <p>Fixed a soundness bug due to permitting the @(see proof-builder)'s
  @(':SEQUENCE') instruction to be invoked directly by the user.  See @(see
  community-book) @('system/tests/pcb-sequence-success-expr.lisp').</p>
 
  <p>Fixed a soundness bug in @(see forward-chaining) that failed to record
  forced hypotheses in certain cases.</p>
+
+ <p>Applied (and checked) AI-suggested fix to eliminate a soundness bug that
+ could apply a rule without a @(see forcing-round) for a @(see force)d
+ hypothesis, when a later @(tsee bind-free) hypothesis of the rule returned a
+ list of alists.  For an example, see @(see community-book)
+ @('system/tests/bind-free-alists-forced-hyp.lisp').</p>
 
  <p>Fixed a soundness bug in the evaluation of calls of @(tsee apply$) on
  @(tsee lambda) objects that contain @(tsee mv-list) calls.  For an example,
@@ -110623,6 +110798,14 @@ it."
  &ldquo;get?&rdquo; function of a @(see stobj) hash table, to accommodate @(see
  df) values (and perhaps stobj values) from the hash table.  For an example see
  @(see community-book) @('system/tests/ht-get-boundp-stobjs-out.lisp').</p>
+
+ <p>Applied (and checked) AI-suggested fix to eliminate a soundness bug for a
+ @(see stobj) whose only field is an array with an element type, such as
+ @('(and (member #\\a 1) (not integer))'), that the host Lisp (at least SBCL)
+ treats as a subtype of @('character') although ACL2 did not, so that the stobj
+ was represented as a string, which is not recognized as a live stobj.  For an
+ example, see @(see community-book)
+ @('system/tests/single-field-stobj-string.lisp').</p>
 
  <p>Fixed a soundness bug in the raw Lisp definitions of @(see stobj)
  recognizers, which had failed to guarantee that stobj recognizers return
@@ -110641,8 +110824,333 @@ it."
 
  <p>Fixed a soundness bug due to an insufficient check done when using @(tsee
  with-global-stobj).  See @(see community-books)
- @('system/tests/global-stobjs-property-drops-reads.lisp') and 
+ @('system/tests/global-stobjs-property-drops-reads.lisp') and
  @('system/tests/global-stobjs-nested-read-dropped.lisp').</p>
+
+ <p>Applied a fix from AI for a bug in @(':bdd') @(see hints).  See for example
+ @(see community-book) @('system/tests/bdd-literal-hyp.lisp').</p>
+
+ <p>Fixed a soundness bug (modifying a suggested fix from AI) in @(tsee
+ defabsstobj), due to avoiding necessary checks during pass 2 of an @(tsee
+ encapsulate) event with a non-empty list of @(see signature)s.  See @(see
+ community-books) @('system/tests/defabsstobj-pass2-constrained-exec.lisp') and
+ @('system/tests/defabsstobj-pass2-constrained-updater.lisp').</p>
+
+ <p>Fixed a soundness bug that made unsound uses of the @(see proof-builder) by
+ installing modifications to @(see untranslate).  See for example @(see
+ community-books)
+ @('system/tests/corollary-instructions-untranslate-hook.lisp') and
+ @('system/tests/defattach-instructions-untranslate-hook.lisp').</p>
+
+ <p>Fixed a bug in @(tsee remove-guard-holders) (actually, source function
+ @('remove-guard-holders1').  Example: the application of
+ @('remove-guard-holders') to @('(f (return-last 'progn '7 (to-df x)))')
+ produced @('(F (RETURN-LAST 'PROGN '7 (TO-DF X)))') but now produces the
+ correct result, @('(F (TO-DF X))').</p>
+
+ <p>Applied (and checked) AI-suggested fix to eliminate a soundness bug in the
+ @(see proof-builder)'s @('apply-linear') command, which added the conclusion
+ of a @(see linear) rule as a top-level hypothesis even when rule's hypotheses
+ were relieved using IF tests governing the current subterm.  In that case, the
+ added hypothesis is now an implication from those tests to that conclusion;
+ see @(see acl2-pc::apply-linear).  For an example, see @(see community-book)
+ @('system/tests/proof-builder-apply-linear-governors.lisp').</p>
+
+ <p>Fixed a @(tsee stobj-let) soundness bug involving @(see stobj-table)
+ fields of @(see stobj)s, by strengthening a check in each binding that the
+ bound variable agrees with the key, so that the two are not merely congruent
+ stobjs.  Thanks to Eric Smith for supplying a fix from AI.</p>
+
+ <p>Fixed two bugs in source function @('chk-make-array$'), which checks the
+ dimensions of a new array against the host Lisp's limits,
+ @('array-dimension-limit') and @('array-total-size-limit').  For
+ two-dimensional arrays (see @(see arrays)), it checked only the first
+ dimension against @('array-dimension-limit'), and it computed the product of
+ the dimensions as the square of the first dimension.  As a result, @(tsee
+ compress2) could cause a raw Lisp error (heap exhaustion in SBCL) rather than
+ an ACL2 error, and it could reject legal dimensions, such as @('(4194304 1)')
+ in recent versions of SBCL on x86-64.  See @(see community-book)
+ @('system/tests/chk-make-array-bugs.lisp').</p>
+
+ <p>Fixed a soundness bug caused by a stale entry, for a function that is no
+ longer built into ACL2, in the list of built-in functions given special
+ treatment for @(see invariant-risk).  See @(see community-book)
+ @('system/tests/check-sum-inc-invariant-risk.lisp').  Thanks to Eric Smith
+ for supplying a fix from AI.</p>
+
+ <p>Fixed soundness bugs from insufficient restrictions on the use of @(tsee
+ non-exec) with @(tsee in-logic-mode) or @(tsee return-last).  See @(see
+ community-books) @('system/tests/non-exec-in-logic-mode-load-time-value.lisp')
+ and @('system/tests/non-exec-return-last-load-time-value.lisp').</p>
+
+ <p>Fixed a soundness bug in converting a goal term to a set of @(see clause)s.
+ When the goal term involved a @(see lambda) application (typically from the
+ use of @(tsee let) or @(tsee let*)) in which the @('HIDE') function was used
+ in the body, the variables inside the @('HIDE') term were not instantiated
+ when the lambda was applied.  For more details see @(see community-book)
+ @('system/tests/tautologyp-hide-in-lambda.lisp').</p>
+
+ <p>Applied (and checked) AI-suggested fix to eliminate a soundness bug that
+ allowed a variable representing a @(see df), bound outside an @(tsee mv-let)
+ or @(tsee stobj-let) form, to be used as an ordinary object in the body of
+ that form when the values it binds come from a recursive call.  For an
+ example, see @(see community-book)
+ @('system/tests/df-in-mv-let-body-recursive-producer.lisp').</p>
+
+ <p>Fixed a soundness bug in converting some goal terms involving double
+ negations to a set of @(see clause)s.  See
+ @('system/tests/clausify-tautology-subsumption.lisp') and
+ @('system/tests/guard-theorem-nontheorem.lisp').</p>
+
+ <p>Fixed a soundness bug by eliminating tautologies and cleaning up double
+ negations and duplicate literals.  For more details see @(see community-book)
+ @('system/tests/clean-clause-set-by-hint.lisp'); also see
+ @('system/tests/clean-clause-set-clausify-direct.lisp').</p>
+
+ <p>Fixed a soundness bug in @(see forward-chaining) that failed to account
+ properly for free variables.  For more details see @(see community-book)
+ @('system/tests/fc-unbound-free-capture.lisp'); also see
+ @('system/tests/fc-forced-free-var.lisp').</p>
+
+ <p>Fixed a soundness bug in determining when one set of first order clauses
+ subsumes another.  For more details see @(see community-book)
+ @('system/tests/clause-set-subsumes-1-test.lisp').</p>
+
+ <p>Cause an error when @(tsee close-input-channel) attempts to close Lisp's
+ standard input stream.  This could happen in @(':')@(tsee program)-mode code,
+ causing an infinite loop in at least one Lisp implementation (SBCL).</p>
+
+ <p>Applied (and checked) AI-suggested fix to eliminate a soundness bug that
+ allowed @(tsee serialize-write), @(tsee delete-file$), and @('dmr-start') (see
+ @(see dmr)) to create or delete files inside a @(see wormhole), where they now
+ cause an error.  For an example, see @(see community-book)
+ @('system/tests/wormhole-file-changes.lisp').</p>
+
+ <p>Calls of @(tsee verify) and @(tsee retrieve) are now illegal when made
+ inside the @(see proof-builder).  This change avoids unsoundness: proofs of
+ @('nil') were possible due to the lack of those restrictions.  See for example
+ @(see community-books) files @('system/tests/verify-fn-pc-macro-book.lsp') and
+ @('system/tests/pc-macro-retrieve-fn-error-save.lsp').</p>
+
+ <p>An infinite loop was possible when the compiled lambda cache (see @(tsee
+ print-cl-cache)) is full.  This bug (which was in source function
+ @('invalidate-some-cl-cache-lines')) has been fixed.  See @(see
+ community-books) @('system/tests/cl-cache-full-ring-hang.lisp'),
+ @('system/tests/cl-cache-full-ring-hang-loop.lisp') and
+ @('system/tests/cl-cache-invalidation-semantics.lisp').</p>
+
+ <p>Termination analysis involving @(tsee loop$) was sometimes faulty, as
+ demonstrated in the @(see community-books)
+ @('system/tests/loop-in-let-double-subst-rejects-valid-defun.lisp'),
+ @('system/tests/loop-recursion-double-subst-clause-processor.lisp'),
+ @('system/tests/loop-recursion-plain-target-subst.lisp'), and
+ @('system/tests/loop-recursion-double-subst-do-guard.lisp'), due to the
+ inadvertent double application of substitutions intended to instantiate
+ locally bound variables.  This soundness bug has been fixed: corrected code is
+ in source function @('termination-machine-rec') with comments explaining the
+ mistake.</p>
+
+ <p>Fixed a soundness bug caused by execution of the raw-Lisp stobj creator
+ during a proof about a @(see stobj-table).  See @(see community-book)
+ @('system/tests/star1-stobj-let-creator-non-live.lisp').</p>
+
+ <p>Fixed a soundness bug in @(see provisional-certification) that could occur
+ when changing and recertifying a sub-book before the final certification takes
+ place.  For details see a comment in ACL2 source function
+ @('include-book-alist-uncertified-books').</p>
+
+ <p>Fixed a soundness bug in @(see tau) related to properly encoding the
+ assumption that something is non-@('NIL') when it is also assumed to be not
+ equal to one or more numeric constants.  See @(see community-books)
+ @('system/tests/tau-neg-evgs-nil-first.lisp') and
+ @('system/tests/tau-neg-evgs-nil-first-lower-bound.lisp').</p>
+
+ <p>Fixed a soundness bug in @(see tau) related to failing to detect that
+ adding a new constraint to a tau produces a contradiction.  See @(see
+ community-books)
+ @('system/tests/tau-bound-overwrites-pos-evg.lisp').</p>
+
+ <p>Fixed a @(see tau) bug leading to a hard error, manifested when a tau that
+ asserts its subject is a particular constant is extended to include an
+ interval that does not contain the constant.  This should have caused a
+ contradiction but instead returned a tau that was contradictory but not the
+ canonical tau contradiction.  See @(see community-book)
+ @('system/tests/tau-combine-hard-error.lisp').</p>
+
+ <p>Fixed a @(see tau) soundness bug related to the application of signature
+ rules.  When we apply a signature rule we have to check that the tau of the
+ instance of each variable implies the tau of the hypothesis about that
+ variable.  But these two taus may be computed under different enabled
+ structures and that can affect which tau predicates are known to be true or
+ false for explicit constants.  See @(see community-books)
+ @('system/tests/tau-implies-disabled-exec.lisp'),
+ @('system/tests/tau-implies-pos-evg-ignores-interval.lisp'), and
+ @('system/tests/tau-implies-pos-evg-ignores-recognizers.lisp').</p>
+
+ <p>The @(see tau) system represents the ``universal interval'' by @('nil').
+ But sometimes it has to add a restriction to that interval's domain.  However,
+ that creates an ill-formed interval that could be exploited to prove @('nil').
+ This was fixed by changing @('collect-bounder-args').  See @(see
+ community-books) @('system/tests/tau-bounder-nil-interval.lisp').</p>
+
+ <p>Fixed two soundness bugs in @(tsee memoize-partial) by implementing the
+ following prohibitions on its total function (the one with the
+ &ldquo;limit&rdquo; variable as its last argument).</p>
+
+ <ul>
+
+ <li>The use of @(tsee ec-call) is prohibited on recursive calls of that total
+ function; see @(see community-book)
+ @('system/tests/memoize-partial-ec-call.lisp').</li>
+
+ <li>The use of @(':loop$-recursion t') is prohibited in any @(tsee xargs)
+ declaration of that total function; see @(see community-book)
+ @('system/tests/memoize-partial-loop-flet-capture.lisp').</li>
+
+ </ul>
+
+ <p>Fixed a soundness bug that allowed a @(tsee table) event to supply
+ arbitrary code to run for a function memoized with @(tsee memoize-partial)
+ (or with the @(':total') argument of @(tsee memoize)).  For an example, see
+ @(see community-book) @('system/tests/memoize-partial-table-def.lisp').</p>
+
+ <p>Fixed a soundness bug in the check on whether a symbol @('warrant-fn') is
+ the warrant function of some function, @('fn') (as performed by ACL2 system
+ function @('warrant-function-namep')).  See @(see community-books)
+ @('system/tests/fake-warrant-defpkg.lisp') and
+ @('system/tests/fake-warrant-name-import.lisp').</p>
+
+ <p>Fixed a @(see tau) bug leading to a proof of @('nil') manifested when a
+ singleton tau interval is derived that includes one of the constants known not
+ to be in the tau.  See @(see community-books)
+ @('system/tests/tau-singleton-ignores-neg-evgs-signature.lisp') and
+ @('system/tests/tau-singleton-ignores-neg-evgs.lisp').</p>
+
+ <p>Fixed a @(see tau) bug leading to a proof of @('nil') manifested when
+ @('(booleanp (not x))') is proved as rule, tricking tau into classifying
+ @('not') as a tau predicate instead of only treating it as negation. See @(see
+ community-book) @('system/tests/tau-not-recognizer-conjunctive.lisp').</p>
+
+ <p>Fixed a soundness bug in the implementation of @(tsee apply$) for @(see
+ badge)d functions applied to the wrong number of arguments.  The original
+ implementation failed to check that the list of arguments was a @(tsee
+ true-listp).  See @(see community-book)
+ @('system/tests/apply-string-args-take.lisp').</p>
+
+ <p>Fixed a soundness bug in @(tsee defwarrant) allowing it to issue a warrant
+ for some functions calling constrained functions whose constraints depend on
+ @(tsee apply$).  See @(see community-books)
+ @('system/tests/apply-equivalence-witness-g1-warrant.lisp') and
+ @('system/tests/defwarrant-constrained-callee.lisp').</p>
+
+ <p>Added several function symbols, generally related to evaluation, to the
+ list of built-in untouchable function symbols
+ (@('*initial-untouchable-fns*')), and added @('boot-strap-flg') to the list of
+ built-in state global variable symbols (@('*initial-untouchable-vars*')).
+ This fixes several unsound behaviors.  See @(see community-books) directory
+ @('system/tests/untouchables/').</p>
+
+ <p>Fixed a bug in the maintenance of the compiled lambda cache related to
+ undoing.  By using a quoted lambda containing an undefined function it was
+ possible to produce a cache line with @(':status :GOOD) even if the lambda
+ mentioned an undefined function.  This was caused the lambda is applied (and
+ guard verified) while the undefined function is being defined.  In that case,
+ the lambda was assigned an @(':abs-event-no') that was lower than that of the
+ newly defined function, so that when the function is undone, the cache line
+ remained marked @(':status :GOOD').  Now, retraction of the world marks every
+ cache line as @(':status :UNKNOWN') and lines will be re-validated if and when
+ their lambdas are applied.  See @(see community-books)
+ @('system/tests/cl-cache-failed-defun-good-line.lisp'),
+ @('system/tests/cl-cache-local-defun-good-line.lisp'), and
+ @('system/tests/cl-cache-make-event-expansion-good-line.lisp').</p>
+
+ <p>Fixed a soundness bug due to a failure to track @(see invariant-risk) after
+ the use of @(tsee defattach).  See @(see community-books)
+ @('system/tests/defattach-invariant-risk.lisp'),
+ @('system/tests/absstobj-attached-exec-invariant-risk-a.lisp'), and
+ @('system/tests/absstobj-attached-exec-invariant-risk-b.lisp').  A new keyword
+ for @(see signature)s, @(':')@(tsee invariant-risk), is required when
+ constraining a function in order for it to get an attachment that has
+ invariant-risk; see @(see signature).  Technical implementation note: As noted
+ by AI, it is insufficient for @('(defattach f g)') to note invariant-risk for
+ @('f'), because existing @(see program)-mode callers of @('f') will already
+ have *1* functions (see @(see evaluation)) that fail to account for
+ invariant-risk.</p>
+
+ <p>Prohibit @(see for-loop$) iteration variables from being declared
+ @('OF-TYPE') @(tsee DOUBLE-FLOAT), as in @('(loop$ for y of-type double-float
+ in x ...)').  This prohibition fixes a soundness bug, and it is reasonable
+ since you can't use recursion to iterate that way, since @(see df)s are not
+ allowed in lists.  See @(see community-book)
+ @('system/tests/for-loop-df-variables.lisp').</p>
+
+ <p>Fixed a soundness bug caused by inappropriate management of the @(see
+ proof-builder) state, specifically: for uses of @(':instructions') in @(see
+ events) submitted under a @(':lisp') command invoked in an interactive
+ proof-builder session.  See @(see community-book)
+ @('system/tests/proof-builder-session-reuse.lisp') for an example.</p>
+
+ <p>(CCL only) Added a workaround from AI for unsoundnesss involving @(tsee
+ truncate) and related functions, due to a <a
+ href='https://github.com/Clozure/ccl/issues/733'>related CCL bug</a>, as
+ described in a comment labeled &ldquo;AI fix 1&rdquo; about CCL bug 733 in
+ ACL2 source file @('acl2.lisp').</p>
+
+ <p>Applied (and checked) AI-suggested fix to eliminate a soundness bug in
+ @(tsee search), which in @(see guard)-verified code compared list members
+ using @(tsee eql) by default, although its logical definition uses @(tsee
+ equal).  The default @(':test') is now @('eql'), as in Common Lisp, and for
+ that test the guard requires one of the two lists to satisfy @(tsee
+ eqlable-listp); @(':test 'equal') is still supported.  For an example, see
+ @(see community-book) @('system/tests/search-eql-vs-equal.lisp').</p>
+
+ <p>(CCL only) Worked around the following CCL bugs using suggestions from AI
+ that were passed along by Stephen Westfold, who created these CCL Issues.
+ These bugs all led to unsoundness of ACL2.</p>
+
+ <ul>
+
+ <li>CCL Issue #747 (fixed in November 2026): &ldquo;(float (rationalize x) x)
+ is not x: ratio-to-float conversion is not correctly rounded&rdquo;; see
+ discussion in ACL2 source function @('df-rationalize')</li>
+
+ <li>CCL Issue #748: &ldquo;float of an integer just below 2^1024 returns
+ infinity instead of signalling floating-point-overflow&rdquo;; see &ldquo;AI
+ fix 0&rdquo; in ACL2 source file @('axioms.lisp') and @(see community-book)
+ @('system/tests/to-df-overflow-infinity-ccl-only.lisp')</li>
+
+ <li>CCL Issue #749: &ldquo;(member #c(1 2)) and (eql #c(1 2)) types contain
+ other complex numbers, such as #c(1 1)&rdquo;; see &ldquo;AI
+ fix 2&rdquo; in ACL2 source file @('acl2.lisp') and see @(see
+ community-book) @('system/tests/ccl-member-complex-type-ccl-only.lisp')</li>
+
+ <li>CCL Issue #750: &ldquo;A local function declared INLINE is replaced by a
+ global inline function of the same name&rdquo;; see &ldquo;AI fix 3&rdquo; in
+ ACL2 source file @('acl2.lisp') and see @(see community-book)
+ @('system/tests/ccl-flet-inline-global-body-ccl-only.lisp')</li>
+
+ <li>CCL Issue #751: &ldquo;With *print-escape* nil, *print-case* :downcase or
+ :capitalize doubles backslashes in symbol names&rdquo;; see &ldquo;AI fix
+ 4&rdquo; in ACL2 source file @('acl2.lisp') and @(see community-books)
+ @('system/tests/ccl-prin1-print-escape-nil-backslash.lisp') and
+ @('system/tests/princ-downcase-backslash-ccl-only.lisp')</li>
+
+ <li>CCL Issue #754: &ldquo;After a SATISFIES predicate is redefined, TYPEP
+ still uses the old definition&rdquo;; see &ldquo;AI fix
+ 5&rdquo; in ACL2 source file @('acl2.lisp') and @(see community-book)
+ @('system/tests/ccl-satisfies-type-cache-bug.lisp')</li>
+
+ <li>CCL Issue #755: &ldquo;ARM64: SBIT with a constant index above 32792 reads
+ the wrong bit, and SETF of it fails to compile at (speed 3) (safety 0)&rdquo;;
+ see &ldquo;AI fix 6&rdquo; in ACL2 source file @('acl2.lisp') and @(see
+ community-book) @('system/tests/sbit-constant-index.lisp')</li>
+
+ <li>SBCL: &ldquo;Fix char-code constraint-propagate-back&rdquo; fixed in SBCL
+ commit d325109f91 11/14/2026; see &ldquo;AI fix 7&rdquo; in ACL2 source file
+ @('acl2.lisp') and @(see community-book)
+ @('system/tests/char-code-bad-optimization.lisp')</li>
+
+ </ul>
 
  <h3>Other Bug Fixes</h3>
 
@@ -110673,8 +111181,8 @@ it."
  <p>(SBCL only) Soundness bugs were caused by SBCL compiler optimizations for
  calls of built-in functions having types with bounded integer return values.
  These bugs are now avoided by proclaiming those functions @('notinline').
- Thanks to Grant Jurgensen for reporting the use of Anthropic's Claude to find
- these bugs; see @(see community-books) files
+ Thanks to Grant Jurgensen for reporting the use of AI to find these bugs; see
+ @(see community-books) files
  @('system/tests/integer-length-bad-optimization.lisp') and
  @('system/tests/length-bad-optimization.lsp').  Thanks also to Stas Boukarev
  for suggesting the use of @('notinline'), as our original solution was more
@@ -110731,12 +111239,57 @@ it."
  printed.  This can prevent a raw Lisp error during evaluation.  Thanks to
  Warren Hunt for reporting this bug.</p>
 
+ <p>Applied fixes from Eric McCarthy for the @(see sharp-f-reader) (Pull
+ Request #2086), @(see sharp-u-reader) (Pull Request #2087), and @(see
+ sharp-d-reader) (Pull Request #2088).</p>
+
+ <p>When there is a reader error, ACL2 formerly cleared the input stream
+ unconditionally.  Now, that is done only when @(tsee standard-oi) is its
+ initial value, that is, the value of @(tsee *standard-oi*).  This change
+ closes PR #2099 and includes the tests from that PR in @(see community-books)
+ @('system/tests/reader-error*.*'); thanks to Eric McCarthy and AI for that
+ PR.</p>
+
+ <p>Calls of @(tsee LD) are no longer allowed inside the @(see proof-builder),
+ except when inside a @(see wormhole) as when inside @(see break-rewrite).  The
+ following example shows why.</p>
+
+ @({
+ (verify (equal x x))
+ (lisp (ld *standard-oi*)) ;or (lisp (ld '((defun h (x) x)))), both now illegal
+ :q
+ ; Now the exit command failed to work, so we were stuck in the proof-builder.
+ })
+
+ <p>Fixed a soundness bug caused by permitting @(tsee ec-call) to be used with
+ a function that is locally bound by @(tsee flet).  This now causes an error.
+ See @(see community-book) @('system/tests/ec-call-under-flet.lisp').</p>
+
+ <p>Fixed a scoping bug involving @(see for-loop$) expressions and @(see df)s.
+ In general, the iteration variable is not a @(see df).  However, if an
+ iteration variable shadows a variable that is a df outside the @(see
+ for-loop$) expression, then that variable should remain a df in the target of
+ that expression.  Here is an example.</p>
+
+ @({
+ (include-book \"projects/apply/top\" :dir :system)
+
+ (defun list-a-df (x)
+   (declare (xargs :dfs (x)))
+   (list (from-df x)))
+
+ ; The following is legal, but it failed in ACL2  8.7 because v was removed as
+ ; a df before (list-a-df v) was translated:
+ (let ((v (to-df 3))) ; hence v is a df
+   (loop$ for v in (list-a-df v) collect v))
+ })
+
  <h3>Changes at the System Level</h3>
 
  <p>The built-in @(see events) @('Integer-1') and @('cons-equal') are now
  @(tsee defthm) events instead of @(tsee defaxiom) events.  Thanks to Eric
- Smith for showing us a report from Claude Code, which explained how those two
- formulas are provable from the other axioms.</p>
+ Smith for showing us a report from AI, which explained how those two formulas
+ are provable from the other axioms.</p>
 
  <p>Added a capability for collecting times for definitions made during the
  @('include-book') pass of @(tsee certify-book).  See the comment in the
@@ -110802,6 +111355,16 @@ it."
  Arm-based Mac.  Thanks to Yahya Sohail for supplying that change, which
  handles certain floating-point exceptions.  (ACL2 supports floating-point
  computations; see @(see df).)</p>
+
+ <p>(SBCL only) The SBCL &ldquo;nursery&rdquo; (roughly, the memory allocated
+ between garbage collections) is now 200 megabytes by default.  It was formerly
+ 1.6 gigabytes, because SBCL makes it 5% of the dynamic space size that ACL2
+ specifies.  This change can substantially reduce memory usage, especially when
+ certifying books in parallel, and it may also improve speed slightly.  A
+ different size, in megabytes, may be specified with environment variable
+ @('ACL2_SBCL_NURSERY_SIZE').  See the comment in the definition of
+ @('*sbcl-nursery-size*') in the ACL2 source code.  This change was made by AI;
+ thanks to Eric Smith for reviewing it.</p>
 
  <p>(CMUCL only) Fixed CMUCL builds of ACL2 so that @('\"lisp\"') can be the
  specified Lisp program name and to avoid a problem with
@@ -119857,7 +120420,7 @@ arithmetic) for libraries of @(see books) for arithmetic reasoning.</p>")
   ADVANCED TOPICS
  })
 
- <p>ENABLING PROGRAMMING WITH STATE</p>
+ <h3>ENABLING PROGRAMMING WITH STATE</h3>
 
  <p>In order to submit a definition that takes @(tsee state) as a formal
  parameter, you must either declare @('state') as a @(':')@(tsee stobj) (see
@@ -119895,7 +120458,7 @@ arithmetic) for libraries of @(see books) for arithmetic reasoning.</p>")
  proof obligation is generated by default.  See the section below entitled ``A
  remark on guards''.</p>
 
- <p>STATE GLOBALS AND THE ACL2 LOGICAL WORLD</p>
+ <h3>STATE GLOBALS AND THE ACL2 LOGICAL WORLD</h3>
 
  <p>Recall (see @(see state)) that one of the fields of the ACL2 state object
  is the global-table, which logically is an alist associating symbols, known as
@@ -119961,7 +120524,7 @@ arithmetic) for libraries of @(see books) for arithmetic reasoning.</p>")
  workaround using @('make-event'); see @(see make-event), in particular the
  section ``Examples Illustrating How to Access State''.</p>
 
- <p>A REMARK ON GUARDS</p>
+ <h3>A REMARK ON GUARDS</h3>
 
  <p>For a function definition (see @(see defun)), if @('state') is specified as
  a @(see stobj) as with the form @('(declare (xargs :stobjs state))'), then the
@@ -120013,7 +120576,7 @@ arithmetic) for libraries of @(see books) for arithmetic reasoning.</p>")
  @(tsee xargs) fields of @(see declare) forms, specifically, for keywords
  @(':guard'), @(':stobjs'), and @(':dfs').</p>
 
- <p>ERRORS AND ERROR TRIPLES</p>
+ <h3>ERRORS AND ERROR TRIPLES</h3>
 
  <p>When evaluation returns three values, where the first two are ordinary
  objects and the third is the ACL2 state, the result may be called an ``error
@@ -120179,7 +120742,7 @@ arithmetic) for libraries of @(see books) for arithmetic reasoning.</p>")
  <p>In the next section we discuss soft errors further, in the context of
  programming.</p>
 
- <p>SEQUENTIAL PROGRAMMING</p>
+ <h3>SEQUENTIAL PROGRAMMING</h3>
 
  <p>This section describes handy ways to modify state in steps, using macros
  that implement a sequence of @(tsee let) or @(tsee mv-let) bindings.  For
@@ -120269,7 +120832,7 @@ arithmetic) for libraries of @(see books) for arithmetic reasoning.</p>")
  @('progn') (or of @('progn!')  either), and the same restriction holds for any
  code to be executed, such as the body of a @(tsee make-event) form.</p>
 
- <p>BINDING VARIABLES USING ERROR TRIPLES</p>
+ <h3>BINDING VARIABLES USING ERROR TRIPLES</h3>
 
  <p>In this section we discuss the macro @('er-let*'), which is a variant of
  the special form, @(tsee let*), that is useful when programming with state.  A
@@ -120315,7 +120878,7 @@ arithmetic) for libraries of @(see books) for arithmetic reasoning.</p>")
  @('er-let*') and simply ignoring the error flag or, more generally, by
  returning a non-erroneous error triple even if the error flag was on.</p>
 
- <p>BINDING STATE GLOBAL VARIABLES</p>
+ <h3>BINDING STATE GLOBAL VARIABLES</h3>
 
  <p>In this section we introduce a utility, @(tsee state-global-let*), that is
  an analogue of @('let*') for state global variables.  Consider the following
@@ -120334,11 +120897,11 @@ arithmetic) for libraries of @(see books) for arithmetic reasoning.</p>")
 
  <p>See @(see state-global-let*) for more complete @(see documentation).</p>
 
- <p>INPUT AND OUTPUT</p>
+ <h3>INPUT AND OUTPUT</h3>
 
  <p>In ACL2, most input and output involves the ACL2 state.  See @(see io).</p>
 
- <p>TIMINGS</p>
+ <h3>TIMINGS</h3>
 
  <p>For how to obtain the time elapsed since the start of the ACL2 session, see
  @(see read-run-time).</p>
@@ -120349,7 +120912,7 @@ arithmetic) for libraries of @(see books) for arithmetic reasoning.</p>")
  <p>To time an evaluation (though this really isn't about state), see @(see
  time$).</p>
 
- <p>ENVIRONMENT AND SYSTEM</p>
+ <h3>ENVIRONMENT AND SYSTEM</h3>
 
  <p>Next, we mention briefly some ways in which ACL2 interacts with its
  environment using the ACL2 state.</p>
@@ -120360,7 +120923,7 @@ arithmetic) for libraries of @(see books) for arithmetic reasoning.</p>")
  <p>For how to run a command in the host operating system, see @(see
  sys-call), @(see sys-call+), and @(see sys-call*).</p>
 
- <p>REMARKS ON EVENTS AND LD</p>
+ <h3>REMARKS ON EVENTS AND LD</h3>
 
  <p>In general, undefined or surprising behavior may occur when using ACL2
  @(see events) or calling @(see ld) in your programs.  In some cases ACL2
@@ -120376,7 +120939,7 @@ arithmetic) for libraries of @(see books) for arithmetic reasoning.</p>")
  @(tsee make-event) expansions; and it is only able to do this in event
  contexts, where it is able to carry out such tracking accurately.</p>
 
- <p>ADVANCED TOPICS</p>
+ <h3>ADVANCED TOPICS</h3>
 
  <p>ACL2 provides the function @('trans-eval') to evaluate an arbitrary form
  (after translating it to a @(see term), i.e., into internal form).  For more
@@ -130216,7 +130779,7 @@ work on <tt>(q x)</tt>.</p>
  @({
  HARD ACL2 ERROR in ADD-REFINEMENT-RULE:  E1 is already known to be
  a refinement of E2.  This was not the case when the :REFINEMENT rule
- named E1-REFINES-E2 was admitted during certification of the book 
+ named E1-REFINES-E2 was admitted during certification of the book
  \"/Users/smith/work/bk.lisp\" but it is the case now, during an
  attempt to include that book.  See :DOC refinement.
  })
@@ -136268,6 +136831,7 @@ work on <tt>(q x)</tt>.</p>
   (search \"cd\" \"Cdabcdefcde\" :test 'char-equal) ; = 0 (case-insensitive)
   (search \"ac\" \"Cdabcdefcde\")                   ; = nil
   (search '(a b) '(9 8 a b 7 6))                    ; = 2
+  (search '((a b)) '(9 (a b) 7) :test 'equal)       ; = 1
 
   General Form:
   (search seq1 seq2 &key from-end test start1 start2 end1 end2)
@@ -136278,7 +136842,9 @@ work on <tt>(q x)</tt>.</p>
  no such match is found; otherwise it returns the (zero-based) index of the
  first match by default, but a non-@('nil') value of keyword argument
  @(':from-end') causes it to return the last match.  The @(':test') is
- @('equal') by default.  The other legal value for @(':test') is
+ @('eql') by default, as in Common Lisp, and may also be @('equal');
+ logically, these two tests give the same result (but see the @(see guard)
+ requirements below).  The other legal value for @(':test') is
  @('char-equal'), which can be given only for two strings, in which case the
  match is case-insensitive.  Finally, values of @(':start1') and @(':end1') for
  the first sequence, and of @(':start2') and @(':end2') for the second
@@ -136294,9 +136860,14 @@ work on <tt>(q x)</tt>.</p>
  <li>The two arguments much both satisfy @(tsee true-listp) or else must both
  be strings.</li>
 
- <li>The @(':test') must evaluate to one of the symbols @(tsee equal) or
- @(tsee char-equal), where the latter is only allowed if the (first) two
- arguments are strings.</li>
+ <li>The @(':test') must evaluate to one of the symbols @(tsee eql), @(tsee
+ equal), or @(tsee char-equal), where the last is only allowed if the (first)
+ two arguments are strings.</li>
+
+ <li>If the @(':test') is @('eql') (the default) and the (first) two arguments
+ are lists, then at least one of them must satisfy @(tsee eqlable-listp),
+ since Common Lisp's @('search') then compares using @(tsee eql).  To search
+ lists of arbitrary objects, use @(':test 'equal').</li>
 
  <li>The values of @(':start1'), @(':start2'), @(':end1'), and @(':end2') must
  all be natural numbers, where if omitted they default to 0, 0, the length
@@ -142368,21 +142939,31 @@ work on <tt>(q x)</tt>.</p>
  })
 
  <p>As illustrated above, we support two forms of this reader: @('#f'),
- indicating base 10 digits, and @('#fx'), indicating base 16 digits.  Let {i}
- be notation representing a sequence of digits and (optionally) underscore
- (@('_')) characters, optionally preceded by a sign (@('-') or @('+')), that
- the ACL2 reader reads as the integer i after discarding underscore characters;
- similarly for {j} and {n}, except that an initial sign is illegal for {j}, and
- for {n} the digits are always base 10 (even in the case of @('#fx')).  Note
- that each such string is terminated at the first character from the input
- channel that is not a digit.  For the @('#f') case we have the following
- semantics.</p>
+ indicating base 10 digits, and @('#fx'), indicating base 16 digits.  Both
+ forms are case-insensitive.  Below, let {i} be notation representing a
+ sequence of zero or more digits and underscore (@('_')) characters, optionally
+ preceded by a sign (@('-') or @('+')).  We interpret {i} as a number i as
+ follows.  If there are no digits, i is @('0'); otherwise the underscore
+ characters are discarded and the ACL2 reader reads the optional sign and the
+ digits as the integer i.  Also below, {j} and {n} similarly denote integers j
+ and n, except that an initial sign is illegal for {j}, and {n}, if present,
+ must have at least one digit and is always decimal, even for @('#fx').  The
+ exponent, @('e{n}') for @('#f') and @('p{n}') for @('#fx'), is optional.  Note
+ that each such sequence is terminated at the first character from the input
+ channel that does not follow the pattern described.  This can be confusing:
+ for example, @(''(#f1.2p2)') evaluates to @('(6/5 P2)').  We recommend not
+ relying on this behavior, for example by adding whitespace where
+ appropriate.</p>
+
+ <p>For the @('#f') case we have the following semantics.</p>
 
  @({
  #f{i}          => i
  #f{i}e{n}      => i * 10^n
- #f{i}.{j}      => i + (/ j 10^k) where k is the length of {j}
- #f{i}.{j}e{n}  => (i + (/ j 10^k)) * 10^n where k is the length of {j}
+ #f{i}.{j}      => i + sign(i)*(/ j 10^k)  where k is the number of digits
+                                           in {j}
+ #f{i}.{j}e{n}  => (i + sign(i)*(/ j 10^k)) * 10^n  where k is the number of
+                                                    digits in {j}
  })
 
  <p>We have the following similar semantics for the @('#fx') case, except that
@@ -142392,9 +142973,14 @@ work on <tt>(q x)</tt>.</p>
  @({
  #fx{i}         => i
  #fx{i}p{n}     => i * 2^n
- #fx{i}.{j}     => i + (/ j 16^k) where k is the length of {j}
- #fx{i}.{j}p{n} => (i + (/ j 16^k)) * 2^n where k is the length of {j}
+ #fx{i}.{j}     => i + sign(i)*(/ j 16^k)  where k is the number of digits
+                                           in {j}
+ #fx{i}.{j}p{n} => (i + sign(i)*(/ j 16^k)) * 2^n  where k is the number of
+                                                   digits in {j}
  })
+
+ <p>In both tables above, @('sign(i)') is @('-1') if {i} begins with @('-'),
+ and @('1') otherwise.</p>
 
  <p>We thank Dmitry Nadezhin for pointing us to the following page, which
  explains an analogous ``floating point literal'' syntax for C++:</p>
@@ -142699,16 +143285,16 @@ work on <tt>(q x)</tt>.</p>
  and values starting with a keyword.  In this case @('((fn x1 ... xn) => val)')
  must be a legal signature as described above.  The legal keywords in @('k')
  are generally @(':GUARD') and @(':FORMALS'), but see remarks at the end of
- this topic regarding @(':GLOBAL-STOBJS') and @(':TRANSPARENT') and, for
- ACL2(r), @(':CLASSICALP').  The value following @(':FORMALS') is to be the
- list of formal parameters of @('fn'), which must be consistent with the
- parameters specified in @('(fn x1 ... xn)'): they must both specify the same
- arity (number of formal parameters) and the same @(see stobj) inputs.  The
- value following @(':GUARD') is a term that is to be the @(see guard) of
- @('fn').  Note that this guard is never actually evaluated, and is not subject
- to the guard verification performed on functions introduced by @(tsee
- defun) (see @(see verify-guards)).  Said differently: this guard need not
- itself have a guard of @('t').  Indeed, the guard is only used for
+ this topic regarding @(':GLOBAL-STOBJS') and @(':TRANSPARENT'),
+ @(':INVARIANT-RISK'), and, for ACL2(r), @(':CLASSICALP').  The value following
+ @(':FORMALS') is to be the list of formal parameters of @('fn'), which must be
+ consistent with the parameters specified in @('(fn x1 ... xn)'): they must
+ both specify the same arity (number of formal parameters) and the same @(see
+ stobj) inputs.  The value following @(':GUARD') is a term that is to be the
+ @(see guard) of @('fn').  Note that this guard is never actually evaluated,
+ and is not subject to the guard verification performed on functions introduced
+ by @(tsee defun) (see @(see verify-guards)).  Said differently: this guard
+ need not itself have a guard of @('t').  Indeed, the guard is only used for
  attachments; see @(see defattach).  Note that if @(':GUARD') is supplied, then
  @(':FORMALS') must also be supplied as a list of distinct variables that
  includes all variables occurring free in the specified guard.  One final
@@ -142758,12 +143344,14 @@ work on <tt>(q x)</tt>.</p>
  <p>As promised above, we conclude with a remark about additional keywords.
  The keyword @(':GLOBAL-STOBJS') specifies the use of the macro,
  @('with-global-stobj'), in attachments (see @(see defattach)); see @(tsee
- with-global-stobj) for explanation of this keyword.  The keyword
- @(':TRANSPARENT') specifies transparent functions; see @(see
- transparent-functions).  Finally, the keyword @(':CLASSICALP') is legal for
- ACL2(r) only (see @(see real)).  The value of this keyword must be @('t') (the
- default) or @('nil'), indicating respectively whether @('fn') is classical or
- not.</p>")
+ with-global-stobj) for explanation of this keyword.  Each of the remaining
+ keywords must be followed by a Boolean value, with the following effect when
+ that value is @('T').  The keyword @(':TRANSPARENT') specifies transparent
+ functions; see @(see transparent-functions).  The keyword @(':INVARIANT-RISK')
+ specifies that @('fn') is considered to have @(see invariant-risk), which can
+ be important for a subsequent use of @(see defattach); see @(see
+ invariant-risk).  Finally, the keyword @(':CLASSICALP') is legal for ACL2(r)
+ only (see @(see real)) and specifies that @('fn') is classical.</p>")
 
 (defxdoc signed-byte-p
   :parents (numbers acl2-built-ins)
@@ -144468,7 +145056,7 @@ work on <tt>(q x)</tt>.</p>
 
  <p>ACL2 supports several facilities of a truly von Neumannesque state machine
  character, including file @(see io) and global variables.  Logically speaking,
- the state is a true list of the 14 components described below.  There is a
+ the state is a true list of the 11 components described below.  There is a
  ``current'' state object at the top-level of the ACL2 @(see command) loop.
  This object is understood to be the value of what would otherwise be the free
  variable @('state') appearing in top-level input.  When any @(see command)
@@ -144505,7 +145093,7 @@ work on <tt>(q x)</tt>.</p>
  form @('((:header type file-name open-time) . elements)'), where @('type') is
  one of @(':character'), @(':byte'), or @(':object') and @('elements') is a
  list of things of the corresponding @('type'), i.e. characters, integers of
- type @('(mod 255)'), or lisp objects in our theory.  @('File-name') is a
+ type @('(mod 256)'), or lisp objects in our theory.  @('File-name') is a
  string.  @('Open-time') is an integer.  See @(see io).</p>
 
  <p>@('Open-output-channels'), an alist with keys that are symbols in package
@@ -146704,7 +147292,8 @@ work on <tt>(q x)</tt>.</p>
 ; Warning: Keep this in sync with books/std/stobjs/stobj-table.lisp.
 
 ; Note that the raw Lisp implementation of undoing is rather subtle, and not
-; relevant at the user level; so we do not address it here.
+; relevant at the user level; so we do not address it here, other than aspects
+; of it that are user-visible.
 
   :parents (stobj nested-stobjs)
   :short "A @(see stobj) field mapping stobj names to stobjs"
@@ -146803,12 +147392,14 @@ work on <tt>(q x)</tt>.</p>
  provides a suitable stobj nonetheless.  And if that stobj name is among the
  producer variables of a @('stobj-let') form, it will be bound in the
  underlying hash table when the @('stobj-let') form completes.  End of
- remark.</p>
+ Remark.</p>
 
- <p>The remainder of this topic explains the use of stobj-tables by following
- the example in @(see community-book) @('std/stobjs/stobj-table.lisp').  The
- first form in that book (after the initial @(tsee in-package) form) is as
- follows.</p>
+ <p>We now explain the use of stobj-tables by following
+ the example in @(see community-book) @('std/stobjs/stobj-table.lisp'), before
+ concluding with remarks.</p>
+
+ <p>The first form in the book above (after the initial @(tsee in-package)
+ form) is as follows.</p>
 
  @({
  (defstobj stobj-table (tbl :type (stobj-table)))
@@ -146925,8 +147516,52 @@ work on <tt>(q x)</tt>.</p>
  ACL2 !>
  })
 
- <p>Finally, we remark that there is nothing special about stobj-table fields
- with respect to stobj fields of abstract stobjs.</p>")
+ <p>We conclude with remarks.</p>
+
+ <ul>
+
+ <li>There is nothing special about stobj-table fields with respect to stobj
+ fields of abstract stobjs.</li>
+
+ <li>You may occasionally see a warning such as the following, pertaining to
+ @(see memoization).
+
+ @({
+ ACL2 Warning [Clear-memoize-tables]:  Evaluating (CLEAR-MEMOIZE-TABLES)
+ because the stobj ST1 has an entry being removed from a stobj-table.
+ See :DOC stobj-table.
+ })
+
+ The following sequence of commands produces that warning at the final command,
+ @('(ubt 'st1)'); explanation follows.
+
+ @({
+ (defstobj stobj-table (tbl :type (stobj-table)))
+ (defun st-cnt (stobj-table)
+   (declare (xargs :stobjs stobj-table))
+   (tbl-count stobj-table))
+ (memoize 'st-cnt)
+ (defstobj st1 fld1)
+ (defun update-st1-in-tbl (val stobj-table)
+   (declare (xargs :stobjs stobj-table))
+   (stobj-let ((st1 (tbl-get 'st1 stobj-table (create-st1)))) ; bindings
+              (st1)                 ; producer variable
+              (update-fld1 val st1) ; producer
+              stobj-table           ; consumer
+              ))
+ (update-st1-in-tbl 3 stobj-table)
+ (st-cnt stobj-table)
+ (ubt 'st1)
+ })
+
+ Without clearing memoized values for @('st-cnt'), the value of @('(st-cnt
+ stobj-table)') after that undoing would be 1, when it should be 0 because
+ undoing @('st1') removes @('st1') as a key in @('stobj-table').  ACL2
+ aggressively clears all memoized values in such a case, for simplicity.
+
+ </li>
+
+ </ul>")
 
 (defxdoc stop-proof-tree
   :parents (proof-tree)
@@ -147117,7 +147752,7 @@ work on <tt>(q x)</tt>.</p>
 
 (defxdoc string>=
   :parents (strings acl2-built-ins)
-  :short "Less-than-or-equal test for strings"
+  :short "Greater-than-or-equal test for strings"
   :long "<p>@('(String>= str1 str2)') is non-@('nil') if and only if the string
  @('str2') precedes the string @('str1') lexicographically or the strings are
  equal.  When non-@('nil'), @('(string>= str1 str2)') is the first
@@ -150682,7 +151317,7 @@ work on <tt>(q x)</tt>.</p>
  the two flags.  For example:</p>
 
  @({
-  ACL2 !>(tau-system)
+  ACL2 !>(tau-status)
    ((:SYSTEM NIL) (:AUTO-MODE T))
  })
 
@@ -152279,7 +152914,7 @@ work on <tt>(q x)</tt>.</p>
  @({
  (defun merge-bytes (b1 b2)
    ;; Combine two 8-bit bytes into a 16-bit result.
-   (declare (type (unsigned-byte-p 8) b1 b2))
+   (declare (type (unsigned-byte 8) b1 b2))
    (the (unsigned-byte 16)
         (logior (the (unsigned-byte 16) (ash b1 8))
                 b2)))
@@ -159905,7 +160540,7 @@ introduction-to-the-tau-system) for more information about Tau.</dd>
   :parents (numbers acl2-built-ins)
   :short "Recognizer for natural numbers that fit in a specified bit width"
   :long "<p>@('(Unsigned-byte-p bits x)') is @('T') when @('bits') is a
- positive integer and @('x') is a nonnegative integer that fits into a
+ non-negative integer and @('x') is a nonnegative integer that fits into a
  bit-width of @('bits'), i.e., @('0 <= x < 2^bits').</p>
 
  <p>Note that a @(see type-spec) of @('(unsigned-byte i)') for a variable
@@ -164772,7 +165407,7 @@ introduction-to-the-tau-system) for more information about Tau.</dd>
  <h4>Acceptable Values</h4>
 
  <p>Now we describe the values you may provide with the
- @(':well-founded-guarantee') keyword of the @(':meta') and the
+ @(':well-formedness-guarantee') keyword of the @(':meta') and the
  @(':clause-processor') rule-classes.
 
  @({
@@ -170780,7 +171415,11 @@ apply a linear rule"
  <p>Finally, the instruction is applied exactly as the @('rewrite') instruction
  is applied, except instead of replacing the current subterm, the rule's
  instantiated conclusion is added to the end of the list of top-level
- hypotheses of the goal.</p>
+ hypotheses of the goal.  However, if the current subterm has governors (IF
+ tests) that are not top-level hypotheses, then since these may have been used
+ in relieving the rule's hypotheses, the hypothesis added is instead the
+ implication whose hypotheses are those governors and whose conclusion is the
+ rule's instantiated conclusion.</p>
 
  <p>Note that as for the @('rewrite') command, the substitution argument should
  be a list whose elements have the form @('(variable term)'), where @('term')
@@ -170853,7 +171492,7 @@ move backward one argument in the enclosing term"
 
  <p>This is the same as @('up') followed by @('(dive n-1)'), where @('n') is
  the position of the current subterm in its parent term in the conclusion.
- Thus in particular, the @('nx') command fails if one is already at the top of
+ Thus in particular, the @('bk') command fails if one is already at the top of
  the conclusion.</p>
 
  <p>Also see @(see acl2-pc::up), @(see acl2-pc::dive), @(see acl2-pc::top), and
@@ -172607,7 +173246,7 @@ substitute for a ``free variable''"
  abort and ``fail'', and the state-stack will revert to its value before the
  @('put') instruction was executed.</p>
 
- <p>If @('(put var expr)') ``succeeds'', then @('(remove-abbreviation var)')
+ <p>If @('(put var expr)') ``succeeds'', then @('(remove-abbreviations var)')
  will be executed at the end.</p>
 
  <p><b>Remark</b>: The @('restore') command will revert the state-stack to its
@@ -176245,6 +176884,7 @@ expand function call at the current subterm, without simplifying"
 (defpointer tamep tame)
 (defpointer tamep-functionp tame)
 (defpointer tamep-lambdap tame)
+(defpointer tau tau-system)
 (defpointer thereis$ loop$)
 (defpointer thereis$+ loop$)
 (defpointer time-limit with-prover-time-limit) ; referenced in :doc prove$

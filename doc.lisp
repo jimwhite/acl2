@@ -4298,7 +4298,7 @@ Subtopics
       Greater-than test for strings
 
   [String>=]
-      Less-than-or-equal test for strings
+      Greater-than-or-equal test for strings
 
   [Stringp]
       Recognizer for strings
@@ -16330,7 +16330,9 @@ Subtopics
   This is a system function that determine whether a failed match of a
   monitored rule constitutes a near miss.
 
-  [31;1mNote:[0mThis function is attachable (see [defattach]).
+  [31;1mNote:[0mThis function is attachable (see [defattach]).  See [monitor],
+  specifically the section ``Criteria for Breaks'', for the default
+  behavior of this function when monitoring a rule.
 
     General Form:
     (brr-near-missp msgp lemma target rcnst criteria-alist)
@@ -22905,7 +22907,7 @@ Subtopics
     (count #\\D \"DabcDefcDe\" :start 1 :end 5) ; = 1
     (count #\\D \"DabcDefcDe\" :start 1 :end 4) ; = 0
     (count #\\z \"DabcDefcDe\")                 ; = 0
-    (count '(a b) '(17 (a b) 23 (a b) (c d)))   ; = 2
+    (count 'a '(17 a 23 a (c d)))               ; = 2
 
     General Form:
     (count item sequence &key start end)
@@ -22914,7 +22916,10 @@ Subtopics
   [30m[47msequence[0m[0m.  The [guard] for calls of [30m[47mcount[0m[0m (which is actually a
   macro in ACL2) specifies that [30m[47msequence[0m[0m is a string or a true-list,
   and that [30m[47mstart[0m[0m, which defaults to 0, and [30m[47mend[0m[0m, which defaults to the
-  length of [30m[47msequence[0m[0m, are valid indices into sequence.
+  length of [30m[47msequence[0m[0m, are valid indices into sequence.  If [30m[47msequence[0m[0m
+  is a list, then the guard also specifies that either [30m[47mitem[0m[0m or every
+  member of [30m[47msequence[0m[0m satisfies [30m[47m[eqlablep][0m[0m, since Common Lisp's [30m[47mcount[0m[0m
+  compares using [30m[47m[eql][0m[0m.
 
   See any Common Lisp documentation for more information about [30m[47mcount[0m[0m,
   which is a Common Lisp utility.  At this time ACL2 does not support
@@ -25639,6 +25644,17 @@ Miscellaneous Remarks, with discussion of possible user errors.
   point unless you get an error pertaining to [30m[47mwith-global-stobj[0m[0m.  For
   relevant documentation see [with-global-stobj], specifically the
   section on ``Constrained Functions and Defattach''.
+
+  The notion of [invariant-risk] must be preserved through attachments.
+  Enforcement of this requirement can produce the following error
+  message.
+
+    ACL2 Error in ( DEFATTACH F G):  The function G is an illegal attachment
+    for F, because G has invariant-risk but F was not introduced with a
+    specification of :INVARIANT-RISK T.  See :DOC defattach.
+
+  See [invariant-risk] for how the use of [30m[47m:invariant-risk t[0m[0m in a
+  function's [signature] can avoid this error.
 
   We conclude with an example promised above, showing why it is
   necessary in general to unattach all function symbols in an
@@ -35332,11 +35348,12 @@ Subtopics
     (ec-call (fn term1 ... termk))
     (ec-call (fn term1 ... termk) :dfs-in 'dfs-in :dfs-out dfs-out)
 
-  where [30m[47mfn[0m[0m is a known function symbol other than those in the list that
-  is the value of the constant [30m[47m*ec-call-bad-ops*[0m[0m.  (But see the Note
-  on Inlining below for an exception pertaining to inlining.)  In
-  particular, [30m[47mfn[0m[0m is not a macro.  The second form is only relevant
-  for those who use [df]s and is discussed at the end of this topic.
+  where [30m[47mfn[0m[0m is a known function symbol that is not in the list value of
+  the constant [30m[47m*ec-call-bad-ops*[0m[0m and is not locally bound by [30m[47m[flet][0m[0m.
+  (But see the Note on Inlining below for an exception pertaining to
+  inlining.)  In particular, [30m[47mfn[0m[0m is not a macro.  The second form is
+  only relevant for those who use [df]s and is discussed at the end
+  of this topic.
 
   Semantically, [30m[47m(ec-call (fn term1 ... termk))[0m[0m equals [30m[47m(fn term1 ...
   termk)[0m[0m.  However, this use of [30m[47mec-call[0m[0m has two effects.
@@ -35664,12 +35681,18 @@ Proof efficiency
   memoizing.  Perhaps ACL2 users will contribute further
   documentation on which system functions to memoize for efficiency.
 
+  See [induction-coarse-v-fine-grained] for how to control induction
+  schemes to speed up proofs.
+
   The following may be helpful at the level of book certification, and
   are discussed in :doc certify-book-debug.
 
     (set-serialize-character-system nil)
     (set-bad-lisp-consp-memoize nil)
     (set-inhibit-output-lst '(proof-tree event))
+
+  See also [fast-cert] for a way to speed up book certification during
+  development of a set of books.
 
 
 Programming efficiency
@@ -40422,10 +40445,15 @@ Subtopics
   be allowed if and only if it is allowed in the current rewriting
   environment; see [force].  A value of [30m[47mt[0m[0m or [30m[47mnil[0m[0m for [30m[47m:forcep[0m[0m
   overrides this default and allows or disallows forcing,
-  respectively.  By default these functions return a single value,
-  [30m[47mval[0m[0m, but if [30m[47m:ttreep[0m[0m is [30m[47mt[0m[0m then they return [30m[47m(mv val ttree)[0m[0m, where
-  [30m[47mttree[0m[0m is the tag-tree (see [ttree]) returned by the indicated
-  operation, with an input tag-tree of [30m[47mnil[0m[0m).
+  respectively.  When [30m[47m:forcep[0m[0m is [30m[47mnil[0m[0m and no tag-tree is returned, a
+  result that depends on hypotheses forced earlier (for example, by
+  [forward-chaining]) is replaced by a trivial one: no type
+  information for [30m[47mmfc-ts[0m[0m, the (instantiated) input term for [30m[47mmfc-rw[0m[0m
+  and [30m[47mmfc-rw+[0m[0m, and [30m[47mnil[0m[0m for [30m[47mmfc-ap[0m[0m and [30m[47mmfc-relieve-hyp[0m[0m.  By default
+  these functions return a single value, [30m[47mval[0m[0m, but if [30m[47m:ttreep[0m[0m is [30m[47mt[0m[0m
+  then they return [30m[47m(mv val ttree)[0m[0m, where [30m[47mttree[0m[0m is the tag-tree (see
+  [ttree]) returned by the indicated operation, with an input
+  tag-tree of [30m[47mnil[0m[0m).
 
   During the execution of a metafunction by the theorem prover, the
   expressions above compute the results specified.  Typically, you
@@ -47508,7 +47536,6 @@ Debugging Tools
     char>=
     characterp
     consp
-    digit-char-p
     endp
     eq
     eql
@@ -47526,10 +47553,6 @@ Debugging Tools
     rationalp
     standard-char-p
     string-equal
-    string<
-    string<=
-    string>
-    string>=
     stringp
     subsetp
     symbolp
@@ -49563,8 +49586,6 @@ request modifications or adopt your changes.")
   send email to one of the following individuals.
 
     * Eric Smith ([30m[47meric.smith@kestrel.edu[0m[0m)
-
-    * David Rager ([30m[47mragerdl@gmail.com[0m[0m)
 
     * Sol Swords ([30m[47msswords@gmail.com[0m[0m)
 
@@ -56093,7 +56114,7 @@ Required: Make Changes Only Within the [30m[47mbooks/[0m[0m Directory
   While the community is invited to submit contributions to the
   Community Books (see [COMMUNITY-BOOKS]), source files outside of
   the [30m[47mbooks/[0m[0m directory should not be modified, except by system
-  maintainers.
+  maintainers and those who have been granted permission explicitly.
 
   Suggestions for system changes can be emailed to {Matt Kaufmann |
   mailto:kaufmann@cs.utexas.edu}. (Prospective system developers
@@ -56187,8 +56208,6 @@ Frequent Contributors
   individuals:
 
     * Eric Smith ([30m[47meric.smith@kestrel.edu[0m[0m)
-
-    * David Rager ([30m[47mragerdl@gmail.com[0m[0m)
 
     * Sol Swords ([30m[47msswords@gmail.com[0m[0m)
 
@@ -63189,11 +63208,15 @@ Subtopics
     an ill-guarded call of UPDATE-FLD); see :DOC invariant-risk.
 
   Such warnings indicate potential slowdown due to aggressive
-  protection by ACL2 against either:
+  protection by ACL2 against any of the following:
 
-    * writing a value of the wrong type to a [stobj] field; or
+    * writing a value of the wrong type to a [stobj] field;
 
-    * performing an out-of-bounds write to an ACL2 [array].
+    * performing an out-of-bounds write to an ACL2 [array]; or
+
+    * calling an exported function of an abstract stobj (see [30m[47m[defabsstobj][0m[0m)
+      that updates that stobj, on arguments that fail to satisfy its
+      [guard].
 
   Whenever a [30m[47m:[0m[0m[30m[47m[program][0m[0m-mode function call can perhaps lead to such a
   write, [guard]-checking is performed by ACL2, even though the
@@ -63264,6 +63287,34 @@ Eliminating invariant-risk checking done by specific functions
   [30m[47m[set-check-invariant-risk][0m[0m, it is probably much safer to remove it
   only for the functions in a given book or [30m[47m[encapsulate][0m[0m event.  See
   [set-register-invariant-risk] for how to do that.
+
+
+Interaction with Attachments
+
+  When you invoke [30m[47m[defattach][0m[0m, say, [30m[47m(defattach f g)[0m[0m, you might see the
+  following error.
+
+    ACL2 Error in ( DEFATTACH F G):  The function G is an illegal attachment
+    for F, because G has invariant-risk but F was not introduced with a
+    specification of :INVARIANT-RISK T.  See :DOC invariant-risk.
+
+  The workaround is to specify [30m[47m:invariant-risk t[0m[0m in the [30m[47m[encapsulate][0m[0m
+  event that introduces [30m[47mf[0m[0m, specifically, in the signature for [30m[47mf[0m[0m; see
+  [signature].  For example:
+
+    (encapsulate
+      (((f * st) => st :invariant-risk t ...))
+      (local (defun f (v st) ...)))
+
+  The [30m[47mdefattach[0m[0m example above illustrates the case that the proposed
+  attachment [30m[47mg[0m[0m has [invariant-risk], for example because it updates a
+  [stobj] field that has a non-trival type; see [invariant-risk].
+  The concern is that a [program]-mode function call will lead to an
+  ill-[guard]ed call of [30m[47mf[0m[0m that leads to an ill-guarded call of [30m[47mg[0m[0m that
+  violates an invariant.  When the signature of a function symbol [30m[47mf[0m[0m
+  includes [30m[47m:invariant-risk t[0m[0m, ACL2 makes a note that [30m[47mf[0m[0m has
+  invariant-risk, which allows [30m[47mf[0m[0m to receive an attachment that has
+  invariant-risk ([30m[47mg[0m[0m, in our example).
 
 
 Subtopics
@@ -78256,7 +78307,7 @@ Subtopics
   introduced by [30m[47m[defun][0m[0m, as follows, under certain restrictions.
 
     (defun fn-limit (x1 ... xn limit)
-      (declare ...) ; optional, as usual for defun ; ;
+      (declare ...) ; optional, as usual for defun
       (if (zp limit)
           <base>
         (let ((limit (1- limit)))
@@ -78272,7 +78323,10 @@ Subtopics
   term (see [term]).  In other words, the translation of [30m[47m<body>[0m[0m must
   have the property that the limit variable only occurs in recursive
   calls, and in those calls it occurs exactly as the final argument
-  and not in any other arguments.
+  and not in any other arguments.  (There are two additional, perhaps
+  obscure restrictions: the body of [30m[47mfn-limit[0m[0m must not use [30m[47m[ec-call][0m[0m
+  on any recursive call of that function, and [30m[47mfn-limit[0m[0m must not have
+  [30m[47m[xargs][0m[0m specifying [30m[47m:loop$-recursion t[0m[0m.)
 
   Such use of a ``limit'' argument to obtain termination is an old
   trick that pre-dates ACL2.  Such ``limited'' functions have
@@ -107028,7 +107082,7 @@ Changes to Existing Features
   new function, [30m[47mweak-runep[0m[0m, which checks that the keyword specifies
   one of the known [rule-classes].  This can catch typos such as
   [30m[47m(:definiitioon foo)[0m[0m.  Thanks to Eric Smith for the idea, which was
-  brought to his attention by Claude Code.
+  brought to his attention by AI.
 
   Improved an error message printed after a hard error that is
   encountered during macroexpansion.  Now, that message suggests to
@@ -107038,9 +107092,9 @@ Changes to Existing Features
 
   Improved error messages for ill-formed first and second arguments of
   [30m[47m[defund][0m[0m, [30m[47m[defun-nx][0m[0m, and [30m[47m[defund-nx][0m[0m.  The case of [30m[47mdefund-nx[0m[0m was
-  reported by Claude Code as showing no error message at all, for
-  example when evaluating the form, [30m[47m(defund-nx 42 (x) x)[0m[0m.  Thanks to
-  Eric Smith for bringing these to our attention.
+  reported by AI as showing no error message at all, for example when
+  evaluating the form, [30m[47m(defund-nx 42 (x) x)[0m[0m.  Thanks to Eric Smith
+  for bringing these to our attention.
 
   Improved the [guard], as well as the guard violation message, for
   [30m[47m[defevaluator][0m[0m.
@@ -107066,6 +107120,12 @@ Changes to Existing Features
   first section on Bug Fixes below, that pertains to soundness bugs
   fixed by changes to the raw Lisp definitions of the above-mentioned
   symbols in the [30m[47m\"ACL2\"[0m[0m package.
+
+  The default test for [30m[47m[search][0m[0m is now [30m[47m[eql][0m[0m instead of [30m[47m[equal][0m[0m.
+  ALthough [30m[47m:test equal[0m[0m is supported, a [guard] requires that if so
+  and if two lists are supplied, then at least one of those lists
+  must satisfy [30m[47m[eqlable-listp][0m[0m.  See the release note item below
+  about a fix for a soundness bug in [30m[47m[search][0m[0m.
 
 
 New Features
@@ -107106,10 +107166,10 @@ Heuristic and Efficiency Improvements
 Bug Fixes From AI via Eric Smith
 
   [3mThe bugs described in this section were all reported by Eric Smith,
-  who used Anthropic's Claude to find the bugs.  We thank Eric for
-  his persistence and skilled queries of Claude, and for filtering
-  out false positives.  (There are also some Claude-inspired fixes in
-  other sections besides bug fixes.)[0m
+  who used AI to find the bugs.  We thank Eric for his persistence
+  and skilled queries of AI, and for filtering out false positives.
+  (There are also some AI-inspired fixes in other sections besides
+  bug fixes.)[0m
 
   As noted in the section above on Changes to Existing Features, ACL2
   symbols [30m[47m[abs][0m[0m, [30m[47m[code-char][0m[0m, [30m[47m[coerce][0m[0m, [30m[47m[expt][0m[0m, and [30m[47m[signum][0m[0m are no
@@ -107162,6 +107222,14 @@ Bug Fixes From AI via Eric Smith
   capture when instantiating the constraints.  See the comment in
   [30m[47mremove-capture-in-constraint-lst[0m[0m.
 
+  Applied AI-suggested fix (slightly modified) to eliminate a soundness
+  bug in could occur (in SBCL and perhaps other host Lisps) after
+  undoing a definition of a function with [df] inputs or outputs, for
+  example by using [30m[47m[ubt!][0m[0m after a redefinition (see
+  [ld-redefinition-action]): functions compiled later could rely on
+  the double-float types of the undone definition.  For an example,
+  see [community-book] [30m[47msystem/tests/undone-df-redefinition.lisp[0m[0m.
+
   A soundness bug was caused by function [30m[47m[df-string][0m[0m due to the
   distinction in raw Lisp between 0.0 and -0.0.  See [community-book]
   [30m[47msystem/tests/df-negative-zero.lisp[0m[0m.
@@ -107209,13 +107277,27 @@ Bug Fixes From AI via Eric Smith
   *boole-set* x y)[0m[0m to be [30m[47m1[0m[0m instead of the correct value, [30m[47m-1[0m[0m.  See
   [community-book] [30m[47msystem/tests/boole-set.lisp[0m[0m.
 
+  Applied (and checked) AI-suggested fix to eliminate a soundness bug
+  that could apply a [30m[47m:[0m[0m[30m[47m[type-prescription][0m[0m rule without a
+  [forcing-round] for a [force]d hypothesis, when a free variable in
+  a later hypothesis had more than one possible binding.  For an
+  example, see [community-book]
+  [30m[47msystem/tests/type-prescription-free-var-forced-hyp.lisp[0m[0m.
+
   Fixed an assertion failure that could occur when an accessor call in
   a [30m[47m[stobj-let][0m[0m's bindings was on a quoted non-numeric index.  As
   part of the fix, extended a guard optimization for constant indices
   from just the numeric case.
 
+  Applied (and checked) AI-suggested fix to eliminate a soundness bug
+  in [30m[47m[count][0m[0m, which in [guard]-verified code compared list members to
+  the item using [30m[47m[eql][0m[0m, although its logical definition uses [30m[47m[equal][0m[0m.
+  The guard of [30m[47mcount[0m[0m on a list now requires that the item or every
+  member of the list satisfies [30m[47m[eqlablep][0m[0m.  For an example, see
+  [community-book] [30m[47msystem/tests/count-eql-vs-equal.lisp[0m[0m.
+
   Checks were improved to avoid raw Lisp errors in the following
-  situations.  (Aside: Claude reported, for the first two: ``Four
+  situations.  (Aside: AI reported, for the first two: ``Four
   subagents tested ~270 malformed inputs across nearly every ACL2
   event type.... Out of ~270 tests, only 2 bugs were found''.)
 
@@ -107229,8 +107311,8 @@ Bug Fixes From AI via Eric Smith
 
   Fixed many dozens of typos in comments and error messages.
 
-  Applied fixes from Claude for bugs in the raw Lisp definitions
-  supporting [30m[47m[mfc-rw+][0m[0m and [30m[47m[mfc-relieve-hyp][0m[0m.
+  Applied fixes from AI for bugs in the raw Lisp definitions supporting
+  [30m[47m[mfc-rw+][0m[0m and [30m[47m[mfc-relieve-hyp][0m[0m.
 
   Fixed a bug that could mangle messages from [30m[47m[theory-invariant][0m[0m
   [events].  Closes PR #2042.
@@ -107263,6 +107345,11 @@ Bug Fixes From AI via Eric Smith
   recompression was required but was not performed.  See
   [community-book] [30m[47msystem/tests/compress1-length-bug.lisp[0m[0m.
 
+  Applied (and checked) AI-suggested fix to eliminate a soundness bug
+  in [30m[47m[maybe-flush-and-compress1][0m[0m, which could return an array updated
+  by [30m[47m[aset1][0m[0m without compressing it.  For an example, see
+  [community-book] [30m[47msystem/tests/maybe-flush-and-compress1-aset1.lisp[0m[0m.
+
   Fixed a soundness bug caused by failing to account for
   [invariant-risk] for function calls inside calls of [30m[47m[loop$][0m[0m.  See
   [community-book] [30m[47msystem/tests/loop-invariant-risk.lisp[0m[0m.
@@ -107274,8 +107361,8 @@ Bug Fixes From AI via Eric Smith
   Fixed a soundness bug due to careless generation of a fresh variable,
   in particular when supporting the processing of a
   [30m[47m:[0m[0m[30m[47m[compound-recognizer][0m[0m rule.  Thanks to Eric McCarthy and Jim
-  McDonald for an idea leading to Eric Smith's prompt to Claude.  For
-  an example of the issue, see [community-book]
+  McDonald for an idea leading to Eric Smith's prompt to AI.  For an
+  example of the issue, see [community-book]
   [30m[47msystem/tests/cr-empty.lisp[0m[0m.
 
   Fixed a soundness bug that could occur when a type declaration has
@@ -107292,6 +107379,12 @@ Bug Fixes From AI via Eric Smith
   Fixed a soundness bug due to allowing [30m[47m[double-float][0m[0m type
   [declaration]s that were not at the top level.  For an example, see
   [community-book] [30m[47msystem/tests/double-float-type-is-atomic.lisp[0m[0m.
+
+  Applied (and checked) AI-suggested fix to eliminate a soundness bug
+  that allowed a variable representing a [df] to be used as an
+  ordinary object in the body of an [30m[47m[flet][0m[0m or [30m[47m[macrolet][0m[0m form.  For
+  an example, see [community-book]
+  [30m[47msystem/tests/df-in-flet-macrolet-body.lisp[0m[0m.
 
   Improved error messages from [30m[47m[verify-termination][0m[0m in two situations:
   when the function symbol is built in without a defining event (like
@@ -107330,7 +107423,7 @@ Bug Fixes From AI via Eric Smith
   [community-book] [30m[47msystem/tests/meta-extract-relieve-hyp.lisp[0m[0m.
 
   Fixed a [tau-system] bug that could produce a raw Lisp error.  Thanks
-  to Stephen Westfold for passing along Claude's fix along with the
+  to Stephen Westfold for passing along AI's fix along with the
   following example, which exhibited the bug.
 
     (in-theory (disable natp (:e natp)))
@@ -107352,6 +107445,20 @@ Bug Fixes From AI via Eric Smith
   set of governing IF-tests.)  For an example, see [community-book]
   [30m[47msystem/tests/proof-builder-assumptions-contradiction.lisp[0m[0m.
 
+  Fixed a soundness bug in the use of [meta-extract] hypotheses, which
+  trusted results of [30m[47m[mfc-ts][0m[0m, [30m[47m[mfc-rw][0m[0m, [30m[47m[mfc-rw+][0m[0m,
+  [30m[47m[mfc-relieve-hyp][0m[0m, and [30m[47m[mfc-ap][0m[0m that could depend on [force]d
+  hypotheses (for example, from [forward-chaining] rules) that were
+  never proved.  Now those functions avoid such results when called
+  with [30m[47m:forcep nil[0m[0m.  For an example, see [community-book]
+  [30m[47msystem/tests/meta-extract-forced-context.lisp[0m[0m.  Note: The fixes
+  were vetted by an ACL2 maintainer but were made entirely by AI
+  (including this release note before the present sentence, and
+  including updating the documentation for [extended-metafunctions]),
+  the only change being to convert the new function [30m[47mmfc-forced-ttreep[0m[0m
+  from a raw Lisp function to a [program]-mode function (without
+  changing its [30m[47mdefun[0m[0m form).
+
   Fixed a soundness bug by adding the following restriction on
   [30m[47m[stobj-let][0m[0m forms: the parent [stobj] must not belong to the list
   of producer variables.  For a relevant example, see
@@ -107367,15 +107474,22 @@ Bug Fixes From AI via Eric Smith
   T[0m[0m to be specified for an exported function.  For an example, see
   [community-book] [30m[47msystem/tests/protect-congruent-stobj.lisp[0m[0m.
 
+  Applied (and checked) AI-suggested fix to eliminate a soundness bug
+  caused by failing to account for [invariant-risk] when a [30m[47m:[0m[0m[30m[47m[program][0m[0m
+  mode function calls an exported function of an abstract [stobj]
+  (see [30m[47m[defabsstobj][0m[0m) outside that function's [guard].  For an
+  example, see [community-book]
+  [30m[47msystem/tests/absstobj-export-invariant-risk.lisp[0m[0m.
+
   Fixed several bugs with [30m[47mdo$[0m[0m that manifested themselves differently
   but were all caused by the same flaw.  The sixth argument of [30m[47mdo$[0m[0m is
   irrelevant to its value and was supposed to be used only to print a
   certain runtime hard error.  But several other utilities in our
   source code treated the sixth argument as meaningful and this
   opened up the possibility that a user could supply bogus
-  information in that argument.  At least one such exploit allowed
-  Claude to construct a proof of [30m[47mnil[0m[0m.  The (mis-)uses of the sixth
-  argument have been eliminated.
+  information in that argument.  At least one such exploit allowed AI
+  to construct a proof of [30m[47mnil[0m[0m.  The (mis-)uses of the sixth argument
+  have been eliminated.
 
   Fixed a bug in the compilation of [30m[47mdo$[0m[0m loops that allowed the
   compilation of an [30m[47mmv-setq[0m[0m to reassign a [30m[47mlet[0m[0m-bound variable due to
@@ -107383,9 +107497,9 @@ Bug Fixes From AI via Eric Smith
   temporarily hold the vector of results computed by the body of the
   [30m[47mmv-setq[0m[0m expression.  See the comment in [30m[47mcmp-do-body[0m[0m for an example.
   The guard-verified logical definition returns a different result
-  than the compiled raw lisp code due to this variable capture..
-  Claude then exploited this bug to prove [30m[47mnil[0m[0m using a metafunction.
-  See [community-book] [30m[47msystem/tests/do-mv-capture.lisp[0m[0m.
+  than the compiled raw lisp code due to this variable capture..  AI
+  then exploited this bug to prove [30m[47mnil[0m[0m using a metafunction.  See
+  [community-book] [30m[47msystem/tests/do-mv-capture.lisp[0m[0m.
 
   Fixed a bug in the generation of termination conditions for functions
   defined with [loop$-recursion].  The bug, which was caused by the
@@ -107473,10 +107587,33 @@ Bug Fixes From AI via Eric Smith
   [well-founded-relation] rule.  See [community-book]
   [30m[47msystem/tests/wfr-two-domains.lisp[0m[0m.
 
+  Applied (and checked) AI-suggested fix to eliminate a soundness bug
+  involving a failed [30m[47m[include-book][0m[0m of a book defining a [stobj] with
+  the same name as an existing non-executable stobj: a later
+  [30m[47m[defstobj][0m[0m event with a field of that stobj type could use the
+  recognizer or creator of the book's stobj.  For an example, see
+  [community-book]
+  [30m[47msystem/tests/failed-include-stobj-discriminator.lisp[0m[0m.
+
+  Applied (and checked) AI-suggested fix to eliminate a soundness bug
+  based on a failed [30m[47m[include-book][0m[0m of a book containing a different
+  definition of an existing function whose calls are inlined (as with
+  [30m[47m[defun-inline][0m[0m): functions compiled later could inline the book's
+  definition instead of the existing one.  For an example, see
+  [community-book] [30m[47msystem/tests/failed-include-inline-expansion.lisp[0m[0m.
+
+  Applied (and checked) AI-suggested fix to eliminate a soundness bug
+  based on undoing (for example, with [30m[47m[ubt!][0m[0m) a redefinition (see
+  [ld-redefinition-action]) of a function whose calls are inlined (as
+  with [30m[47m[defun-inline][0m[0m): functions compiled later could inline the
+  undone definition.  For an example, see [community-book]
+  [30m[47msystem/tests/undone-inline-redefinition.lisp[0m[0m.
+
   A soundness bug in the code the [tau-system] uses to put [30m[47mIF[0m[0m-terms
   into conjunctive or disjunctive normal form, [30m[47mcnf-dnf[0m[0m was fixed.
-  See [30m[47msystem/tests/tau-cnf-dnf-sign.lisp[0m[0m and
-  [30m[47msystem/tests/tau-cnf-dnf-not-cnfp.lisp[0m[0m.
+  See [30m[47msystem/tests/tau-cnf-dnf-sign.lisp[0m[0m,
+  [30m[47msystem/tests/tau-cnf-dnf-not-cnfp.lisp[0m[0m, and
+  [30m[47msystem/tests/tau-cnf-dnf-not-cnfp-v2.lisp[0m[0m.
 
   A soundness bug was fixed in [30m[47mtau-term[0m[0m due to passing the wrong
   arguments into the code that applies form 2 signature rules.  See
@@ -107494,6 +107631,14 @@ Bug Fixes From AI via Eric Smith
   rational.  The bug has been fixed.  See
   [30m[47msystem/tests/tau-put-complex-evg.lisp[0m[0m.
 
+  Applied (and checked) AI-suggested fix to eliminate a soundness bug
+  that allowed an [30m[47m[encapsulate][0m[0m event to export a bogus
+  [30m[47m:[0m[0m[30m[47m[guard-theorem][0m[0m that depends on properties [local] to the
+  [30m[47mencapsulate[0m[0m event through a type [declaration] under [30m[47m:split-types t[0m[0m
+  or through the [30m[47m:guard[0m[0m of a [30m[47m[loop$][0m[0m expression.  For an example, see
+  [community-book]
+  [30m[47msystem/tests/encapsulate-split-types-loop-guard.lisp[0m[0m.
+
   Fixed a soundness bug caused by a bogus [30m[47m:[0m[0m[30m[47m[termination-theorem][0m[0m
   exported from an [30m[47m[encapsulate][0m[0m event due to its dependence on
   properties [local] to the [30m[47mencapsulate[0m[0m event.  See [bogus-measure]
@@ -107503,12 +107648,28 @@ Bug Fixes From AI via Eric Smith
   that are [30m[47mhash-table[0m[0m or [30m[47mstobj-table[0m[0m fields.  For an example see
   [community-book] [30m[47msystem/tests/ht-congruent-flush.lisp[0m[0m.
 
+  Applied (and checked) AI-suggested fix to eliminate a soundness bug
+  that could allow a [memoize]d function to return a stale value
+  after undoing a [stobj] that was used as a key in a [stobj-table],
+  for example when a [local] [30m[47m[defstobj][0m[0m event in an [30m[47m[encapsulate][0m[0m
+  event was discarded.  For an example, see [community-book]
+  [30m[47msystem/tests/undone-stobj-table-key-memoize.lisp[0m[0m.  The fix is to
+  clear memoized values (with [clear-memoize-tables]); and a warning
+  is issued when that happens; see [stobj-table], specifically its
+  final remark, for relevant discussion.
+
   Fixed a soundness bug due to permitting the [proof-builder]'s
   [30m[47m:SEQUENCE[0m[0m instruction to be invoked directly by the user.  See
   [community-book] [30m[47msystem/tests/pcb-sequence-success-expr.lisp[0m[0m.
 
   Fixed a soundness bug in [forward-chaining] that failed to record
   forced hypotheses in certain cases.
+
+  Applied (and checked) AI-suggested fix to eliminate a soundness bug
+  that could apply a rule without a [forcing-round] for a [force]d
+  hypothesis, when a later [30m[47m[bind-free][0m[0m hypothesis of the rule
+  returned a list of alists.  For an example, see [community-book]
+  [30m[47msystem/tests/bind-free-alists-forced-hyp.lisp[0m[0m.
 
   Fixed a soundness bug in the evaluation of calls of [30m[47m[apply$][0m[0m on
   [30m[47m[lambda][0m[0m objects that contain [30m[47m[mv-list][0m[0m calls.  For an example, see
@@ -107519,6 +107680,14 @@ Bug Fixes From AI via Eric Smith
   values (and perhaps stobj values) from the hash table.  For an
   example see [community-book]
   [30m[47msystem/tests/ht-get-boundp-stobjs-out.lisp[0m[0m.
+
+  Applied (and checked) AI-suggested fix to eliminate a soundness bug
+  for a [stobj] whose only field is an array with an element type,
+  such as [30m[47m(and (member #\\a 1) (not integer))[0m[0m, that the host Lisp (at
+  least SBCL) treats as a subtype of [30m[47mcharacter[0m[0m although ACL2 did not,
+  so that the stobj was represented as a string, which is not
+  recognized as a live stobj.  For an example, see [community-book]
+  [30m[47msystem/tests/single-field-stobj-string.lisp[0m[0m.
 
   Fixed a soundness bug in the raw Lisp definitions of [stobj]
   recognizers, which had failed to guarantee that stobj recognizers
@@ -107539,6 +107708,336 @@ Bug Fixes From AI via Eric Smith
   [30m[47m[with-global-stobj][0m[0m.  See [community-books]
   [30m[47msystem/tests/global-stobjs-property-drops-reads.lisp[0m[0m and
   [30m[47msystem/tests/global-stobjs-nested-read-dropped.lisp[0m[0m.
+
+  Applied a fix from AI for a bug in [30m[47m:bdd[0m[0m [hints].  See for example
+  [community-book] [30m[47msystem/tests/bdd-literal-hyp.lisp[0m[0m.
+
+  Fixed a soundness bug (modifying a suggested fix from AI) in
+  [30m[47m[defabsstobj][0m[0m, due to avoiding necessary checks during pass 2 of an
+  [30m[47m[encapsulate][0m[0m event with a non-empty list of [signature]s.  See
+  [community-books]
+  [30m[47msystem/tests/defabsstobj-pass2-constrained-exec.lisp[0m[0m and
+  [30m[47msystem/tests/defabsstobj-pass2-constrained-updater.lisp[0m[0m.
+
+  Fixed a soundness bug that made unsound uses of the [proof-builder]
+  by installing modifications to [untranslate].  See for example
+  [community-books]
+  [30m[47msystem/tests/corollary-instructions-untranslate-hook.lisp[0m[0m and
+  [30m[47msystem/tests/defattach-instructions-untranslate-hook.lisp[0m[0m.
+
+  Fixed a bug in [30m[47m[remove-guard-holders][0m[0m (actually, source function
+  [30m[47mremove-guard-holders1[0m[0m.  Example: the application of
+  [30m[47mremove-guard-holders[0m[0m to [30m[47m(f (return-last 'progn '7 (to-df x)))[0m[0m
+  produced [30m[47m(F (RETURN-LAST 'PROGN '7 (TO-DF X)))[0m[0m but now produces the
+  correct result, [30m[47m(F (TO-DF X))[0m[0m.
+
+  Applied (and checked) AI-suggested fix to eliminate a soundness bug
+  in the [proof-builder]'s [30m[47mapply-linear[0m[0m command, which added the
+  conclusion of a [linear] rule as a top-level hypothesis even when
+  rule's hypotheses were relieved using IF tests governing the
+  current subterm.  In that case, the added hypothesis is now an
+  implication from those tests to that conclusion; see
+  [ACL2-pc::apply-linear].  For an example, see [community-book]
+  [30m[47msystem/tests/proof-builder-apply-linear-governors.lisp[0m[0m.
+
+  Fixed a [30m[47m[stobj-let][0m[0m soundness bug involving [stobj-table] fields of
+  [stobj]s, by strengthening a check in each binding that the bound
+  variable agrees with the key, so that the two are not merely
+  congruent stobjs.  Thanks to Eric Smith for supplying a fix from
+  AI.
+
+  Fixed two bugs in source function [30m[47mchk-make-array$[0m[0m, which checks the
+  dimensions of a new array against the host Lisp's limits,
+  [30m[47marray-dimension-limit[0m[0m and [30m[47marray-total-size-limit[0m[0m.  For
+  two-dimensional arrays (see [arrays]), it checked only the first
+  dimension against [30m[47marray-dimension-limit[0m[0m, and it computed the
+  product of the dimensions as the square of the first dimension.  As
+  a result, [30m[47m[compress2][0m[0m could cause a raw Lisp error (heap exhaustion
+  in SBCL) rather than an ACL2 error, and it could reject legal
+  dimensions, such as [30m[47m(4194304 1)[0m[0m in recent versions of SBCL on
+  x86-64.  See [community-book]
+  [30m[47msystem/tests/chk-make-array-bugs.lisp[0m[0m.
+
+  Fixed a soundness bug caused by a stale entry, for a function that is
+  no longer built into ACL2, in the list of built-in functions given
+  special treatment for [invariant-risk].  See [community-book]
+  [30m[47msystem/tests/check-sum-inc-invariant-risk.lisp[0m[0m.  Thanks to Eric
+  Smith for supplying a fix from AI.
+
+  Fixed soundness bugs from insufficient restrictions on the use of
+  [30m[47m[non-exec][0m[0m with [30m[47m[in-logic-mode][0m[0m or [30m[47m[return-last][0m[0m.  See
+  [community-books]
+  [30m[47msystem/tests/non-exec-in-logic-mode-load-time-value.lisp[0m[0m and
+  [30m[47msystem/tests/non-exec-return-last-load-time-value.lisp[0m[0m.
+
+  Fixed a soundness bug in converting a goal term to a set of
+  [clause]s.  When the goal term involved a [lambda] application
+  (typically from the use of [30m[47m[let][0m[0m or [30m[47m[let*][0m[0m) in which the [30m[47mHIDE[0m[0m
+  function was used in the body, the variables inside the [30m[47mHIDE[0m[0m term
+  were not instantiated when the lambda was applied.  For more
+  details see [community-book]
+  [30m[47msystem/tests/tautologyp-hide-in-lambda.lisp[0m[0m.
+
+  Applied (and checked) AI-suggested fix to eliminate a soundness bug
+  that allowed a variable representing a [df], bound outside an
+  [30m[47m[mv-let][0m[0m or [30m[47m[stobj-let][0m[0m form, to be used as an ordinary object in
+  the body of that form when the values it binds come from a
+  recursive call.  For an example, see [community-book]
+  [30m[47msystem/tests/df-in-mv-let-body-recursive-producer.lisp[0m[0m.
+
+  Fixed a soundness bug in converting some goal terms involving double
+  negations to a set of [clause]s.  See
+  [30m[47msystem/tests/clausify-tautology-subsumption.lisp[0m[0m and
+  [30m[47msystem/tests/guard-theorem-nontheorem.lisp[0m[0m.
+
+  Fixed a soundness bug by eliminating tautologies and cleaning up
+  double negations and duplicate literals.  For more details see
+  [community-book] [30m[47msystem/tests/clean-clause-set-by-hint.lisp[0m[0m; also
+  see [30m[47msystem/tests/clean-clause-set-clausify-direct.lisp[0m[0m.
+
+  Fixed a soundness bug in [forward-chaining] that failed to account
+  properly for free variables.  For more details see [community-book]
+  [30m[47msystem/tests/fc-unbound-free-capture.lisp[0m[0m; also see
+  [30m[47msystem/tests/fc-forced-free-var.lisp[0m[0m.
+
+  Fixed a soundness bug in determining when one set of first order
+  clauses subsumes another.  For more details see [community-book]
+  [30m[47msystem/tests/clause-set-subsumes-1-test.lisp[0m[0m.
+
+  Cause an error when [30m[47m[close-input-channel][0m[0m attempts to close Lisp's
+  standard input stream.  This could happen in [30m[47m:[0m[0m[30m[47m[program][0m[0m-mode code,
+  causing an infinite loop in at least one Lisp implementation
+  (SBCL).
+
+  Applied (and checked) AI-suggested fix to eliminate a soundness bug
+  that allowed [30m[47m[serialize-write][0m[0m, [30m[47m[delete-file$][0m[0m, and [30m[47mdmr-start[0m[0m (see
+  [dmr]) to create or delete files inside a [wormhole], where they
+  now cause an error.  For an example, see [community-book]
+  [30m[47msystem/tests/wormhole-file-changes.lisp[0m[0m.
+
+  Calls of [30m[47m[verify][0m[0m and [30m[47m[retrieve][0m[0m are now illegal when made inside the
+  [proof-builder].  This change avoids unsoundness: proofs of [30m[47mnil[0m[0m
+  were possible due to the lack of those restrictions.  See for
+  example [community-books] files
+  [30m[47msystem/tests/verify-fn-pc-macro-book.lsp[0m[0m and
+  [30m[47msystem/tests/pc-macro-retrieve-fn-error-save.lsp[0m[0m.
+
+  An infinite loop was possible when the compiled lambda cache (see
+  [30m[47m[print-cl-cache][0m[0m) is full.  This bug (which was in source function
+  [30m[47minvalidate-some-cl-cache-lines[0m[0m) has been fixed.  See
+  [community-books] [30m[47msystem/tests/cl-cache-full-ring-hang.lisp[0m[0m,
+  [30m[47msystem/tests/cl-cache-full-ring-hang-loop.lisp[0m[0m and
+  [30m[47msystem/tests/cl-cache-invalidation-semantics.lisp[0m[0m.
+
+  Termination analysis involving [30m[47m[loop$][0m[0m was sometimes faulty, as
+  demonstrated in the [community-books]
+  [30m[47msystem/tests/loop-in-let-double-subst-rejects-valid-defun.lisp[0m[0m,
+  [30m[47msystem/tests/loop-recursion-double-subst-clause-processor.lisp[0m[0m,
+  [30m[47msystem/tests/loop-recursion-plain-target-subst.lisp[0m[0m, and
+  [30m[47msystem/tests/loop-recursion-double-subst-do-guard.lisp[0m[0m, due to the
+  inadvertent double application of substitutions intended to
+  instantiate locally bound variables.  This soundness bug has been
+  fixed: corrected code is in source function [30m[47mtermination-machine-rec[0m[0m
+  with comments explaining the mistake.
+
+  Fixed a soundness bug caused by execution of the raw-Lisp stobj
+  creator during a proof about a [stobj-table].  See [community-book]
+  [30m[47msystem/tests/star1-stobj-let-creator-non-live.lisp[0m[0m.
+
+  Fixed a soundness bug in [provisional-certification] that could occur
+  when changing and recertifying a sub-book before the final
+  certification takes place.  For details see a comment in ACL2
+  source function [30m[47minclude-book-alist-uncertified-books[0m[0m.
+
+  Fixed a soundness bug in [tau] related to properly encoding the
+  assumption that something is non-[30m[47mNIL[0m[0m when it is also assumed to be
+  not equal to one or more numeric constants.  See [community-books]
+  [30m[47msystem/tests/tau-neg-evgs-nil-first.lisp[0m[0m and
+  [30m[47msystem/tests/tau-neg-evgs-nil-first-lower-bound.lisp[0m[0m.
+
+  Fixed a soundness bug in [tau] related to failing to detect that
+  adding a new constraint to a tau produces a contradiction.  See
+  [community-books] [30m[47msystem/tests/tau-bound-overwrites-pos-evg.lisp[0m[0m.
+
+  Fixed a [tau] bug leading to a hard error, manifested when a tau that
+  asserts its subject is a particular constant is extended to include
+  an interval that does not contain the constant.  This should have
+  caused a contradiction but instead returned a tau that was
+  contradictory but not the canonical tau contradiction.  See
+  [community-book] [30m[47msystem/tests/tau-combine-hard-error.lisp[0m[0m.
+
+  Fixed a [tau] soundness bug related to the application of signature
+  rules.  When we apply a signature rule we have to check that the
+  tau of the instance of each variable implies the tau of the
+  hypothesis about that variable.  But these two taus may be computed
+  under different enabled structures and that can affect which tau
+  predicates are known to be true or false for explicit constants.
+  See [community-books] [30m[47msystem/tests/tau-implies-disabled-exec.lisp[0m[0m,
+  [30m[47msystem/tests/tau-implies-pos-evg-ignores-interval.lisp[0m[0m, and
+  [30m[47msystem/tests/tau-implies-pos-evg-ignores-recognizers.lisp[0m[0m.
+
+  The [tau] system represents the ``universal interval'' by [30m[47mnil[0m[0m.  But
+  sometimes it has to add a restriction to that interval's domain.
+  However, that creates an ill-formed interval that could be
+  exploited to prove [30m[47mnil[0m[0m.  This was fixed by changing
+  [30m[47mcollect-bounder-args[0m[0m.  See [community-books]
+  [30m[47msystem/tests/tau-bounder-nil-interval.lisp[0m[0m.
+
+  Fixed two soundness bugs in [30m[47m[memoize-partial][0m[0m by implementing the
+  following prohibitions on its total function (the one with the
+  ``limit'' variable as its last argument).
+
+    * The use of [30m[47m[ec-call][0m[0m is prohibited on recursive calls of that total
+      function; see [community-book]
+      [30m[47msystem/tests/memoize-partial-ec-call.lisp[0m[0m.
+
+    * The use of [30m[47m:loop$-recursion t[0m[0m is prohibited in any [30m[47m[xargs][0m[0m
+      declaration of that total function; see [community-book]
+      [30m[47msystem/tests/memoize-partial-loop-flet-capture.lisp[0m[0m.
+
+  Fixed a soundness bug that allowed a [30m[47m[table][0m[0m event to supply
+  arbitrary code to run for a function memoized with
+  [30m[47m[memoize-partial][0m[0m (or with the [30m[47m:total[0m[0m argument of [30m[47m[memoize][0m[0m).  For
+  an example, see [community-book]
+  [30m[47msystem/tests/memoize-partial-table-def.lisp[0m[0m.
+
+  Fixed a soundness bug in the check on whether a symbol [30m[47mwarrant-fn[0m[0m is
+  the warrant function of some function, [30m[47mfn[0m[0m (as performed by ACL2
+  system function [30m[47mwarrant-function-namep[0m[0m).  See [community-books]
+  [30m[47msystem/tests/fake-warrant-defpkg.lisp[0m[0m and
+  [30m[47msystem/tests/fake-warrant-name-import.lisp[0m[0m.
+
+  Fixed a [tau] bug leading to a proof of [30m[47mnil[0m[0m manifested when a
+  singleton tau interval is derived that includes one of the
+  constants known not to be in the tau.  See [community-books]
+  [30m[47msystem/tests/tau-singleton-ignores-neg-evgs-signature.lisp[0m[0m and
+  [30m[47msystem/tests/tau-singleton-ignores-neg-evgs.lisp[0m[0m.
+
+  Fixed a [tau] bug leading to a proof of [30m[47mnil[0m[0m manifested when [30m[47m(booleanp
+  (not x))[0m[0m is proved as rule, tricking tau into classifying [30m[47mnot[0m[0m as a
+  tau predicate instead of only treating it as negation. See
+  [community-book] [30m[47msystem/tests/tau-not-recognizer-conjunctive.lisp[0m[0m.
+
+  Fixed a soundness bug in the implementation of [30m[47m[apply$][0m[0m for [badge]d
+  functions applied to the wrong number of arguments.  The original
+  implementation failed to check that the list of arguments was a
+  [30m[47m[true-listp][0m[0m.  See [community-book]
+  [30m[47msystem/tests/apply-string-args-take.lisp[0m[0m.
+
+  Fixed a soundness bug in [30m[47m[defwarrant][0m[0m allowing it to issue a warrant
+  for some functions calling constrained functions whose constraints
+  depend on [30m[47m[apply$][0m[0m.  See [community-books]
+  [30m[47msystem/tests/apply-equivalence-witness-g1-warrant.lisp[0m[0m and
+  [30m[47msystem/tests/defwarrant-constrained-callee.lisp[0m[0m.
+
+  Added several function symbols, generally related to evaluation, to
+  the list of built-in untouchable function symbols
+  ([30m[47m*initial-untouchable-fns*[0m[0m), and added [30m[47mboot-strap-flg[0m[0m to the list
+  of built-in state global variable symbols
+  ([30m[47m*initial-untouchable-vars*[0m[0m).  This fixes several unsound
+  behaviors.  See [community-books] directory
+  [30m[47msystem/tests/untouchables/[0m[0m.
+
+  Fixed a bug in the maintenance of the compiled lambda cache related
+  to undoing.  By using a quoted lambda containing an undefined
+  function it was possible to produce a cache line with [30m[47m:status
+  :GOOD) even if the lambda mentioned an undefined function.  This
+  was caused the lambda is applied (and guard verified) while the
+  undefined function is being defined.  In that case, the lambda was
+  assigned an @(':abs-event-no[0m[0m that was lower than that of the newly
+  defined function, so that when the function is undone, the cache
+  line remained marked [30m[47m:status :GOOD[0m[0m.  Now, retraction of the world
+  marks every cache line as [30m[47m:status :UNKNOWN[0m[0m and lines will be
+  re-validated if and when their lambdas are applied.  See
+  [community-books]
+  [30m[47msystem/tests/cl-cache-failed-defun-good-line.lisp[0m[0m,
+  [30m[47msystem/tests/cl-cache-local-defun-good-line.lisp[0m[0m, and
+  [30m[47msystem/tests/cl-cache-make-event-expansion-good-line.lisp[0m[0m.
+
+  Fixed a soundness bug due to a failure to track [invariant-risk]
+  after the use of [30m[47m[defattach][0m[0m.  See [community-books]
+  [30m[47msystem/tests/defattach-invariant-risk.lisp[0m[0m,
+  [30m[47msystem/tests/absstobj-attached-exec-invariant-risk-a.lisp[0m[0m, and
+  [30m[47msystem/tests/absstobj-attached-exec-invariant-risk-b.lisp[0m[0m.  A new
+  keyword for [signature]s, [30m[47m:[0m[0m[30m[47m[invariant-risk][0m[0m, is required when
+  constraining a function in order for it to get an attachment that
+  has invariant-risk; see [signature].  Technical implementation
+  note: As noted by AI, it is insufficient for [30m[47m(defattach f g)[0m[0m to
+  note invariant-risk for [30m[47mf[0m[0m, because existing [program]-mode callers
+  of [30m[47mf[0m[0m will already have *1* functions (see [evaluation]) that fail
+  to account for invariant-risk.
+
+  Prohibit [for-loop$] iteration variables from being declared [30m[47mOF-TYPE[0m[0m
+  [30m[47m[double-float][0m[0m, as in [30m[47m(loop$ for y of-type double-float in x ...)[0m[0m.
+  This prohibition fixes a soundness bug, and it is reasonable since
+  you can't use recursion to iterate that way, since [df]s are not
+  allowed in lists.  See [community-book]
+  [30m[47msystem/tests/for-loop-df-variables.lisp[0m[0m.
+
+  Fixed a soundness bug caused by inappropriate management of the
+  [proof-builder] state, specifically: for uses of [30m[47m:instructions[0m[0m in
+  [events] submitted under a [30m[47m:lisp[0m[0m command invoked in an interactive
+  proof-builder session.  See [community-book]
+  [30m[47msystem/tests/proof-builder-session-reuse.lisp[0m[0m for an example.
+
+  (CCL only) Added a workaround from AI for unsoundnesss involving
+  [30m[47m[truncate][0m[0m and related functions, due to a {related CCL bug |
+  https://github.com/Clozure/ccl/issues/733}, as described in a
+  comment labeled ``AI fix 1'' about CCL bug 733 in ACL2 source file
+  [30m[47macl2.lisp[0m[0m.
+
+  Applied (and checked) AI-suggested fix to eliminate a soundness bug
+  in [30m[47m[search][0m[0m, which in [guard]-verified code compared list members
+  using [30m[47m[eql][0m[0m by default, although its logical definition uses
+  [30m[47m[equal][0m[0m.  The default [30m[47m:test[0m[0m is now [30m[47meql[0m[0m, as in Common Lisp, and for
+  that test the guard requires one of the two lists to satisfy
+  [30m[47m[eqlable-listp][0m[0m; [30m[47m:test 'equal[0m[0m is still supported.  For an example,
+  see [community-book] [30m[47msystem/tests/search-eql-vs-equal.lisp[0m[0m.
+
+  (CCL only) Worked around the following CCL bugs using suggestions
+  from AI that were passed along by Stephen Westfold, who created
+  these CCL Issues.  These bugs all led to unsoundness of ACL2.
+
+    * CCL Issue #747 (fixed in November 2026): ``(float (rationalize x) x)
+      is not x: ratio-to-float conversion is not correctly rounded'';
+      see discussion in ACL2 source function [30m[47mdf-rationalize[0m[0m
+
+    * CCL Issue #748: ``float of an integer just below 2^1024 returns
+      infinity instead of signalling floating-point-overflow''; see
+      ``AI fix 0'' in ACL2 source file [30m[47maxioms.lisp[0m[0m and
+      [community-book]
+      [30m[47msystem/tests/to-df-overflow-infinity-ccl-only.lisp[0m[0m
+
+    * CCL Issue #749: ``(member #c(1 2)) and (eql #c(1 2)) types contain
+      other complex numbers, such as #c(1 1)''; see ``AI fix 2'' in
+      ACL2 source file [30m[47macl2.lisp[0m[0m and see [community-book]
+      [30m[47msystem/tests/ccl-member-complex-type-ccl-only.lisp[0m[0m
+
+    * CCL Issue #750: ``A local function declared INLINE is replaced by a
+      global inline function of the same name''; see ``AI fix 3'' in
+      ACL2 source file [30m[47macl2.lisp[0m[0m and see [community-book]
+      [30m[47msystem/tests/ccl-flet-inline-global-body-ccl-only.lisp[0m[0m
+
+    * CCL Issue #751: ``With *print-escape* nil, *print-case* :downcase or
+      :capitalize doubles backslashes in symbol names''; see ``AI fix
+      4'' in ACL2 source file [30m[47macl2.lisp[0m[0m and [community-books]
+      [30m[47msystem/tests/ccl-prin1-print-escape-nil-backslash.lisp[0m[0m and
+      [30m[47msystem/tests/princ-downcase-backslash-ccl-only.lisp[0m[0m
+
+    * CCL Issue #754: ``After a SATISFIES predicate is redefined, TYPEP
+      still uses the old definition''; see ``AI fix 5'' in ACL2
+      source file [30m[47macl2.lisp[0m[0m and [community-book]
+      [30m[47msystem/tests/ccl-satisfies-type-cache-bug.lisp[0m[0m
+
+    * CCL Issue #755: ``ARM64: SBIT with a constant index above 32792 reads
+      the wrong bit, and SETF of it fails to compile at (speed 3)
+      (safety 0)''; see ``AI fix 6'' in ACL2 source file [30m[47macl2.lisp[0m[0m
+      and [community-book] [30m[47msystem/tests/sbit-constant-index.lisp[0m[0m
+
+    * SBCL: ``Fix char-code constraint-propagate-back'' fixed in SBCL
+      commit d325109f91 11/14/2026; see ``AI fix 7'' in ACL2 source
+      file [30m[47macl2.lisp[0m[0m and [community-book]
+      [30m[47msystem/tests/char-code-bad-optimization.lisp[0m[0m
 
 
 Other Bug Fixes
@@ -107572,8 +108071,8 @@ Other Bug Fixes
   for calls of built-in functions having types with bounded integer
   return values.  These bugs are now avoided by proclaiming those
   functions [30m[47mnotinline[0m[0m.  Thanks to Grant Jurgensen for reporting the
-  use of Anthropic's Claude to find these bugs; see [community-books]
-  files [30m[47msystem/tests/integer-length-bad-optimization.lisp[0m[0m and
+  use of AI to find these bugs; see [community-books] files
+  [30m[47msystem/tests/integer-length-bad-optimization.lisp[0m[0m and
   [30m[47msystem/tests/length-bad-optimization.lsp[0m[0m.  Thanks also to Stas
   Boukarev for suggesting the use of [30m[47mnotinline[0m[0m, as our original
   solution was more complicated (by modifying function types), and to
@@ -107629,13 +108128,54 @@ Other Bug Fixes
   printed.  This can prevent a raw Lisp error during evaluation.
   Thanks to Warren Hunt for reporting this bug.
 
+  Applied fixes from Eric McCarthy for the [sharp-f-reader] (Pull
+  Request #2086), [sharp-u-reader] (Pull Request #2087), and
+  [sharp-d-reader] (Pull Request #2088).
+
+  When there is a reader error, ACL2 formerly cleared the input stream
+  unconditionally.  Now, that is done only when [30m[47m[standard-oi][0m[0m is its
+  initial value, that is, the value of [30m[47m[*standard-oi*][0m[0m.  This change
+  closes PR #2099 and includes the tests from that PR in
+  [community-books] [30m[47msystem/tests/reader-error*.*[0m[0m; thanks to Eric
+  McCarthy and AI for that PR.
+
+  Calls of [30m[47m[ld][0m[0m are no longer allowed inside the [proof-builder],
+  except when inside a [wormhole] as when inside [break-rewrite].
+  The following example shows why.
+
+    (verify (equal x x))
+    (lisp (ld *standard-oi*)) ;or (lisp (ld '((defun h (x) x)))), both now illegal
+    :q
+    ; Now the exit command failed to work, so we were stuck in the proof-builder.
+
+  Fixed a soundness bug caused by permitting [30m[47m[ec-call][0m[0m to be used with
+  a function that is locally bound by [30m[47m[flet][0m[0m.  This now causes an
+  error.  See [community-book] [30m[47msystem/tests/ec-call-under-flet.lisp[0m[0m.
+
+  Fixed a scoping bug involving [for-loop$] expressions and [df]s.  In
+  general, the iteration variable is not a [df].  However, if an
+  iteration variable shadows a variable that is a df outside the
+  [for-loop$] expression, then that variable should remain a df in
+  the target of that expression.  Here is an example.
+
+    (include-book \"projects/apply/top\" :dir :system)
+
+    (defun list-a-df (x)
+      (declare (xargs :dfs (x)))
+      (list (from-df x)))
+
+    ; The following is legal, but it failed in ACL2  8.7 because v was removed as
+    ; a df before (list-a-df v) was translated:
+    (let ((v (to-df 3))) ; hence v is a df
+      (loop$ for v in (list-a-df v) collect v))
+
 
 Changes at the System Level
 
   The built-in [events] [30m[47mInteger-1[0m[0m and [30m[47mcons-equal[0m[0m are now [30m[47m[defthm][0m[0m
   events instead of [30m[47m[defaxiom][0m[0m events.  Thanks to Eric Smith for
-  showing us a report from Claude Code, which explained how those two
-  formulas are provable from the other axioms.
+  showing us a report from AI, which explained how those two formulas
+  are provable from the other axioms.
 
   Added a capability for collecting times for definitions made during
   the [30m[47minclude-book[0m[0m pass of [30m[47m[certify-book][0m[0m.  See the comment in the
@@ -107697,6 +108237,17 @@ Changes at the System Level
   on an Arm-based Mac.  Thanks to Yahya Sohail for supplying that
   change, which handles certain floating-point exceptions.  (ACL2
   supports floating-point computations; see [df].)
+
+  (SBCL only) The SBCL ``nursery'' (roughly, the memory allocated
+  between garbage collections) is now 200 megabytes by default.  It
+  was formerly 1.6 gigabytes, because SBCL makes it 5% of the dynamic
+  space size that ACL2 specifies.  This change can substantially
+  reduce memory usage, especially when certifying books in parallel,
+  and it may also improve speed slightly.  A different size, in
+  megabytes, may be specified with environment variable
+  [30m[47mACL2_SBCL_NURSERY_SIZE[0m[0m.  See the comment in the definition of
+  [30m[47m*sbcl-nursery-size*[0m[0m in the ACL2 source code.  This change was made
+  by AI; thanks to Eric Smith for reviewing it.
 
   (CMUCL only) Fixed CMUCL builds of ACL2 so that [30m[47m\"lisp\"[0m[0m can be the
   specified Lisp program name and to avoid a problem with
@@ -116519,6 +117070,9 @@ Subtopics
   [Tamep-lambdap]
       See [tame].
 
+  [Tau]
+      See [tau-system].
+
   [Thereis$]
       See [loop$].
 
@@ -119708,7 +120262,8 @@ Subtopics
     REMARKS ON EVENTS AND LD
     ADVANCED TOPICS
 
-  ENABLING PROGRAMMING WITH STATE
+
+ENABLING PROGRAMMING WITH STATE
 
   In order to submit a definition that takes [30m[47m[state][0m[0m as a formal
   parameter, you must either declare [30m[47mstate[0m[0m as a [30m[47m:[0m[0m[30m[47m[stobj][0m[0m (see
@@ -119740,7 +120295,8 @@ Subtopics
   proof obligation is generated by default.  See the section below
   entitled ``A remark on guards''.
 
-  STATE GLOBALS AND THE ACL2 LOGICAL WORLD
+
+STATE GLOBALS AND THE ACL2 LOGICAL WORLD
 
   Recall (see [state]) that one of the fields of the ACL2 state object
   is the global-table, which logically is an alist associating
@@ -119804,7 +120360,8 @@ Subtopics
   workaround using [30m[47mmake-event[0m[0m; see [make-event], in particular the
   section ``Examples Illustrating How to Access State''.
 
-  A REMARK ON GUARDS
+
+A REMARK ON GUARDS
 
   For a function definition (see [defun]), if [30m[47mstate[0m[0m is specified as a
   [stobj] as with the form [30m[47m(declare (xargs :stobjs state))[0m[0m, then the
@@ -119848,7 +120405,8 @@ Subtopics
   [30m[47m[xargs][0m[0m fields of [declare] forms, specifically, for keywords
   [30m[47m:guard[0m[0m, [30m[47m:stobjs[0m[0m, and [30m[47m:dfs[0m[0m.
 
-  ERRORS AND ERROR TRIPLES
+
+ERRORS AND ERROR TRIPLES
 
   When evaluation returns three values, where the first two are
   ordinary objects and the third is the ACL2 state, the result may be
@@ -120009,7 +120567,8 @@ Subtopics
   In the next section we discuss soft errors further, in the context of
   programming.
 
-  SEQUENTIAL PROGRAMMING
+
+SEQUENTIAL PROGRAMMING
 
   This section describes handy ways to modify state in steps, using
   macros that implement a sequence of [30m[47m[let][0m[0m or [30m[47m[mv-let][0m[0m bindings.
@@ -120088,7 +120647,8 @@ Subtopics
   either), and the same restriction holds for any code to be
   executed, such as the body of a [30m[47m[make-event][0m[0m form.
 
-  BINDING VARIABLES USING ERROR TRIPLES
+
+BINDING VARIABLES USING ERROR TRIPLES
 
   In this section we discuss the macro [30m[47mer-let*[0m[0m, which is a variant of
   the special form, [30m[47m[let*][0m[0m, that is useful when programming with
@@ -120133,7 +120693,8 @@ Subtopics
   returning a non-erroneous error triple even if the error flag was
   on.
 
-  BINDING STATE GLOBAL VARIABLES
+
+BINDING STATE GLOBAL VARIABLES
 
   In this section we introduce a utility, [30m[47m[state-global-let*][0m[0m, that is
   an analogue of [30m[47mlet*[0m[0m for state global variables.  Consider the
@@ -120150,11 +120711,13 @@ Subtopics
 
   See [state-global-let*] for more complete [documentation].
 
-  INPUT AND OUTPUT
+
+INPUT AND OUTPUT
 
   In ACL2, most input and output involves the ACL2 state.  See [io].
 
-  TIMINGS
+
+TIMINGS
 
   For how to obtain the time elapsed since the start of the ACL2
   session, see [read-run-time].
@@ -120165,7 +120728,8 @@ Subtopics
   To time an evaluation (though this really isn't about state), see
   [time$].
 
-  ENVIRONMENT AND SYSTEM
+
+ENVIRONMENT AND SYSTEM
 
   Next, we mention briefly some ways in which ACL2 interacts with its
   environment using the ACL2 state.
@@ -120176,7 +120740,8 @@ Subtopics
   For how to run a command in the host operating system, see
   [sys-call], [sys-call+], and [sys-call*].
 
-  REMARKS ON EVENTS AND LD
+
+REMARKS ON EVENTS AND LD
 
   In general, undefined or surprising behavior may occur when using
   ACL2 [events] or calling [ld] in your programs.  In some cases ACL2
@@ -120193,7 +120758,8 @@ Subtopics
   able to do this in event contexts, where it is able to carry out
   such tracking accurately.
 
-  ADVANCED TOPICS
+
+ADVANCED TOPICS
 
   ACL2 provides the function [30m[47mtrans-eval[0m[0m to evaluate an arbitrary form
   (after translating it to a [term], i.e., into internal form).  For
@@ -135846,6 +136412,7 @@ Further information
     (search \"cd\" \"Cdabcdefcde\" :test 'char-equal) ; = 0 (case-insensitive)
     (search \"ac\" \"Cdabcdefcde\")                   ; = nil
     (search '(a b) '(9 8 a b 7 6))                    ; = 2
+    (search '((a b)) '(9 (a b) 7) :test 'equal)       ; = 1
 
     General Form:
     (search seq1 seq2 &key from-end test start1 start2 end1 end2)
@@ -135855,7 +136422,9 @@ Further information
   [30m[47mnil[0m[0m if no such match is found; otherwise it returns the
   (zero-based) index of the first match by default, but a non-[30m[47mnil[0m[0m
   value of keyword argument [30m[47m:from-end[0m[0m causes it to return the last
-  match.  The [30m[47m:test[0m[0m is [30m[47mequal[0m[0m by default.  The other legal value for
+  match.  The [30m[47m:test[0m[0m is [30m[47meql[0m[0m by default, as in Common Lisp, and may
+  also be [30m[47mequal[0m[0m; logically, these two tests give the same result (but
+  see the [guard] requirements below).  The other legal value for
   [30m[47m:test[0m[0m is [30m[47mchar-equal[0m[0m, which can be given only for two strings, in
   which case the match is case-insensitive.  Finally, values of
   [30m[47m:start1[0m[0m and [30m[47m:end1[0m[0m for the first sequence, and of [30m[47m:start2[0m[0m and [30m[47m:end2[0m[0m
@@ -135869,9 +136438,14 @@ Further information
     * The two arguments much both satisfy [30m[47m[true-listp][0m[0m or else must both be
       strings.
 
-    * The [30m[47m:test[0m[0m must evaluate to one of the symbols [30m[47m[equal][0m[0m or
-      [30m[47m[char-equal][0m[0m, where the latter is only allowed if the (first)
-      two arguments are strings.
+    * The [30m[47m:test[0m[0m must evaluate to one of the symbols [30m[47m[eql][0m[0m, [30m[47m[equal][0m[0m, or
+      [30m[47m[char-equal][0m[0m, where the last is only allowed if the (first) two
+      arguments are strings.
+
+    * If the [30m[47m:test[0m[0m is [30m[47meql[0m[0m (the default) and the (first) two arguments are
+      lists, then at least one of them must satisfy [30m[47m[eqlable-listp][0m[0m,
+      since Common Lisp's [30m[47msearch[0m[0m then compares using [30m[47m[eql][0m[0m.  To
+      search lists of arbitrary objects, use [30m[47m:test 'equal[0m[0m.
 
     * The values of [30m[47m:start1[0m[0m, [30m[47m:start2[0m[0m, [30m[47m:end1[0m[0m, and [30m[47m:end2[0m[0m must all be natural
       numbers, where if omitted they default to 0, 0, the length [30m[47mlen1[0m[0m
@@ -135891,7 +136465,7 @@ Definition
 
   [31;1mMacro: [0m<search>
 
-    (defmacro search (seq1 seq2 &key from-end (test ''equal)
+    (defmacro search (seq1 seq2 &key from-end (test ''eql)
                            (start1 '0)
                            (start2 '0)
                            (end1 'nil end1p)
@@ -141804,20 +142378,31 @@ Extended Example
     ACL2 !>
 
   As illustrated above, we support two forms of this reader: [30m[47m#f[0m[0m,
-  indicating base 10 digits, and [30m[47m#fx[0m[0m, indicating base 16 digits.  Let
-  {i} be notation representing a sequence of digits and (optionally)
-  underscore ([30m[47m_[0m[0m) characters, optionally preceded by a sign ([30m[47m-[0m[0m or [30m[47m+[0m[0m),
-  that the ACL2 reader reads as the integer i after discarding
-  underscore characters; similarly for {j} and {n}, except that an
-  initial sign is illegal for {j}, and for {n} the digits are always
-  base 10 (even in the case of [30m[47m#fx[0m[0m).  Note that each such string is
-  terminated at the first character from the input channel that is
-  not a digit.  For the [30m[47m#f[0m[0m case we have the following semantics.
+  indicating base 10 digits, and [30m[47m#fx[0m[0m, indicating base 16 digits.
+  Both forms are case-insensitive.  Below, let {i} be notation
+  representing a sequence of zero or more digits and underscore ([30m[47m_[0m[0m)
+  characters, optionally preceded by a sign ([30m[47m-[0m[0m or [30m[47m+[0m[0m).  We interpret
+  {i} as a number i as follows.  If there are no digits, i is [30m[47m0[0m[0m;
+  otherwise the underscore characters are discarded and the ACL2
+  reader reads the optional sign and the digits as the integer i.
+  Also below, {j} and {n} similarly denote integers j and n, except
+  that an initial sign is illegal for {j}, and {n}, if present, must
+  have at least one digit and is always decimal, even for [30m[47m#fx[0m[0m.  The
+  exponent, [30m[47me{n}[0m[0m for [30m[47m#f[0m[0m and [30m[47mp{n}[0m[0m for [30m[47m#fx[0m[0m, is optional.  Note that
+  each such sequence is terminated at the first character from the
+  input channel that does not follow the pattern described.  This can
+  be confusing: for example, [30m[47m'(#f1.2p2)[0m[0m evaluates to [30m[47m(6/5 P2)[0m[0m.  We
+  recommend not relying on this behavior, for example by adding
+  whitespace where appropriate.
+
+  For the [30m[47m#f[0m[0m case we have the following semantics.
 
     #f{i}          => i
     #f{i}e{n}      => i * 10^n
-    #f{i}.{j}      => i + (/ j 10^k) where k is the length of {j}
-    #f{i}.{j}e{n}  => (i + (/ j 10^k)) * 10^n where k is the length of {j}
+    #f{i}.{j}      => i + sign(i)*(/ j 10^k)  where k is the number of digits
+                                              in {j}
+    #f{i}.{j}e{n}  => (i + sign(i)*(/ j 10^k)) * 10^n  where k is the number of
+                                                       digits in {j}
 
   We have the following similar semantics for the [30m[47m#fx[0m[0m case, except that
   {i} and {j} are now read in base 16.  Note that {n} is still read
@@ -141825,8 +142410,13 @@ Extended Example
 
     #fx{i}         => i
     #fx{i}p{n}     => i * 2^n
-    #fx{i}.{j}     => i + (/ j 16^k) where k is the length of {j}
-    #fx{i}.{j}p{n} => (i + (/ j 16^k)) * 2^n where k is the length of {j}
+    #fx{i}.{j}     => i + sign(i)*(/ j 16^k)  where k is the number of digits
+                                              in {j}
+    #fx{i}.{j}p{n} => (i + sign(i)*(/ j 16^k)) * 2^n  where k is the number of
+                                                      digits in {j}
+
+  In both tables above, [30m[47msign(i)[0m[0m is [30m[47m-1[0m[0m if {i} begins with [30m[47m-[0m[0m, and [30m[47m1[0m[0m
+  otherwise.
 
   We thank Dmitry Nadezhin for pointing us to the following page, which
   explains an analogous ``floating point literal'' syntax for C++:
@@ -142106,21 +142696,22 @@ Extended Example
   values starting with a keyword.  In this case [30m[47m((fn x1 ... xn) =>
   val)[0m[0m must be a legal signature as described above.  The legal
   keywords in [30m[47mk[0m[0m are generally [30m[47m:GUARD[0m[0m and [30m[47m:FORMALS[0m[0m, but see remarks at
-  the end of this topic regarding [30m[47m:GLOBAL-STOBJS[0m[0m and [30m[47m:TRANSPARENT[0m[0m
-  and, for ACL2(r), [30m[47m:CLASSICALP[0m[0m.  The value following [30m[47m:FORMALS[0m[0m is to
-  be the list of formal parameters of [30m[47mfn[0m[0m, which must be consistent
-  with the parameters specified in [30m[47m(fn x1 ... xn)[0m[0m: they must both
-  specify the same arity (number of formal parameters) and the same
-  [stobj] inputs.  The value following [30m[47m:GUARD[0m[0m is a term that is to be
-  the [guard] of [30m[47mfn[0m[0m.  Note that this guard is never actually
-  evaluated, and is not subject to the guard verification performed
-  on functions introduced by [30m[47m[defun][0m[0m (see [verify-guards]).  Said
-  differently: this guard need not itself have a guard of [30m[47mt[0m[0m.  Indeed,
-  the guard is only used for attachments; see [defattach].  Note that
-  if [30m[47m:GUARD[0m[0m is supplied, then [30m[47m:FORMALS[0m[0m must also be supplied as a
-  list of distinct variables that includes all variables occurring
-  free in the specified guard.  One final observation about guards:
-  if the [30m[47m:GUARD[0m[0m keyword is omitted, then the guard defaults to [30m[47mT[0m[0m.
+  the end of this topic regarding [30m[47m:GLOBAL-STOBJS[0m[0m and [30m[47m:TRANSPARENT[0m[0m,
+  [30m[47m:INVARIANT-RISK[0m[0m, and, for ACL2(r), [30m[47m:CLASSICALP[0m[0m.  The value
+  following [30m[47m:FORMALS[0m[0m is to be the list of formal parameters of [30m[47mfn[0m[0m,
+  which must be consistent with the parameters specified in [30m[47m(fn x1
+  ... xn)[0m[0m: they must both specify the same arity (number of formal
+  parameters) and the same [stobj] inputs.  The value following
+  [30m[47m:GUARD[0m[0m is a term that is to be the [guard] of [30m[47mfn[0m[0m.  Note that this
+  guard is never actually evaluated, and is not subject to the guard
+  verification performed on functions introduced by [30m[47m[defun][0m[0m (see
+  [verify-guards]).  Said differently: this guard need not itself
+  have a guard of [30m[47mt[0m[0m.  Indeed, the guard is only used for attachments;
+  see [defattach].  Note that if [30m[47m:GUARD[0m[0m is supplied, then [30m[47m:FORMALS[0m[0m
+  must also be supplied as a list of distinct variables that includes
+  all variables occurring free in the specified guard.  One final
+  observation about guards: if the [30m[47m:GUARD[0m[0m keyword is omitted, then
+  the guard defaults to [30m[47mT[0m[0m.
 
   Before ACL2 supported user-declared single-threaded objects there was
   only one single-threaded object: ACL2's built-in notion of [30m[47m[state][0m[0m.
@@ -142162,12 +142753,15 @@ Extended Example
   As promised above, we conclude with a remark about additional
   keywords.  The keyword [30m[47m:GLOBAL-STOBJS[0m[0m specifies the use of the
   macro, [30m[47mwith-global-stobj[0m[0m, in attachments (see [defattach]); see
-  [30m[47m[with-global-stobj][0m[0m for explanation of this keyword.  The keyword
-  [30m[47m:TRANSPARENT[0m[0m specifies transparent functions; see
-  [transparent-functions].  Finally, the keyword [30m[47m:CLASSICALP[0m[0m is legal
-  for ACL2(r) only (see [real]).  The value of this keyword must be [30m[47mt[0m[0m
-  (the default) or [30m[47mnil[0m[0m, indicating respectively whether [30m[47mfn[0m[0m is
-  classical or not.")
+  [30m[47m[with-global-stobj][0m[0m for explanation of this keyword.  Each of the
+  remaining keywords must be followed by a Boolean value, with the
+  following effect when that value is [30m[47mT[0m[0m.  The keyword [30m[47m:TRANSPARENT[0m[0m
+  specifies transparent functions; see [transparent-functions].  The
+  keyword [30m[47m:INVARIANT-RISK[0m[0m specifies that [30m[47mfn[0m[0m is considered to have
+  [invariant-risk], which can be important for a subsequent use of
+  [defattach]; see [invariant-risk].  Finally, the keyword
+  [30m[47m:CLASSICALP[0m[0m is legal for ACL2(r) only (see [real]) and specifies
+  that [30m[47mfn[0m[0m is classical.")
  (SIGNED-BYTE-P
   (NUMBERS ACL2-BUILT-INS)
   "Recognizer for signed integers that fit in a specified bit width
@@ -143831,7 +144425,7 @@ Subtopics
 
   ACL2 supports several facilities of a truly von Neumannesque state
   machine character, including file [io] and global variables.
-  Logically speaking, the state is a true list of the 14 components
+  Logically speaking, the state is a true list of the 11 components
   described below.  There is a ``current'' state object at the
   top-level of the ACL2 [command] loop.  This object is understood to
   be the value of what would otherwise be the free variable [30m[47mstate[0m[0m
@@ -143870,7 +144464,7 @@ Subtopics
       form [30m[47m((:header type file-name open-time) . elements)[0m[0m, where
       [30m[47mtype[0m[0m is one of [30m[47m:character[0m[0m, [30m[47m:byte[0m[0m, or [30m[47m:object[0m[0m and [30m[47melements[0m[0m is a
       list of things of the corresponding [30m[47mtype[0m[0m, i.e. characters,
-      integers of type [30m[47m(mod 255)[0m[0m, or lisp objects in our theory.
+      integers of type [30m[47m(mod 256)[0m[0m, or lisp objects in our theory.
       [30m[47mFile-name[0m[0m is a string.  [30m[47mOpen-time[0m[0m is an integer.  See [io].
 
       [30m[47mOpen-output-channels[0m[0m, an alist with keys that are symbols in package
@@ -146154,12 +146748,14 @@ Subtopics
   above, [30m[47m(CREATE-ST)[0m[0m) provides a suitable stobj nonetheless.  And if
   that stobj name is among the producer variables of a [30m[47mstobj-let[0m[0m
   form, it will be bound in the underlying hash table when the
-  [30m[47mstobj-let[0m[0m form completes.  End of remark.
+  [30m[47mstobj-let[0m[0m form completes.  End of Remark.
 
-  The remainder of this topic explains the use of stobj-tables by
-  following the example in [community-book]
-  [30m[47mstd/stobjs/stobj-table.lisp[0m[0m.  The first form in that book (after
-  the initial [30m[47m[in-package][0m[0m form) is as follows.
+  We now explain the use of stobj-tables by following the example in
+  [community-book] [30m[47mstd/stobjs/stobj-table.lisp[0m[0m, before concluding
+  with remarks.
+
+  The first form in the book above (after the initial [30m[47m[in-package][0m[0m
+  form) is as follows.
 
     (defstobj stobj-table (tbl :type (stobj-table)))
 
@@ -146261,8 +146857,43 @@ Subtopics
     0
     ACL2 !>
 
-  Finally, we remark that there is nothing special about stobj-table
-  fields with respect to stobj fields of abstract stobjs.")
+  We conclude with remarks.
+
+    * There is nothing special about stobj-table fields with respect to
+      stobj fields of abstract stobjs.
+
+    * You may occasionally see a warning such as the following, pertaining
+      to [memoization].
+
+          ACL2 Warning [Clear-memoize-tables]:  Evaluating (CLEAR-MEMOIZE-TABLES)
+          because the stobj ST1 has an entry being removed from a stobj-table.
+          See :DOC stobj-table.
+
+      The following sequence of commands produces that warning at the
+      final command, [30m[47m(ubt 'st1)[0m[0m; explanation follows.
+
+          (defstobj stobj-table (tbl :type (stobj-table)))
+          (defun st-cnt (stobj-table)
+            (declare (xargs :stobjs stobj-table))
+            (tbl-count stobj-table))
+          (memoize 'st-cnt)
+          (defstobj st1 fld1)
+          (defun update-st1-in-tbl (val stobj-table)
+            (declare (xargs :stobjs stobj-table))
+            (stobj-let ((st1 (tbl-get 'st1 stobj-table (create-st1)))) ; bindings
+                       (st1)                 ; producer variable
+                       (update-fld1 val st1) ; producer
+                       stobj-table           ; consumer
+                       ))
+          (update-st1-in-tbl 3 stobj-table)
+          (st-cnt stobj-table)
+          (ubt 'st1)
+
+      Without clearing memoized values for [30m[47mst-cnt[0m[0m, the value of [30m[47m(st-cnt
+      stobj-table)[0m[0m after that undoing would be 1, when it should be 0
+      because undoing [30m[47mst1[0m[0m removes [30m[47mst1[0m[0m as a key in [30m[47mstobj-table[0m[0m.  ACL2
+      aggressively clears all memoized values in such a case, for
+      simplicity.")
  (STOBJP (POINTERS)
          "See [system-utilities].")
  (STOBJS
@@ -146515,7 +147146,7 @@ Subtopics
       (string< str2 str1))")
  (STRING>=
   (STRINGS ACL2-BUILT-INS)
-  "Less-than-or-equal test for strings
+  "Greater-than-or-equal test for strings
 
   [30m[47m(String>= str1 str2)[0m[0m is non-[30m[47mnil[0m[0m if and only if the string [30m[47mstr2[0m[0m
   precedes the string [30m[47mstr1[0m[0m lexicographically or the strings are
@@ -146606,7 +147237,7 @@ Subtopics
       Greater-than test for strings
 
   [String>=]
-      Less-than-or-equal test for strings
+      Greater-than-or-equal test for strings
 
   [Stringp]
       Recognizer for strings
@@ -150013,6 +150644,7 @@ Logical Definitions
  (TAMEP-FUNCTIONP (POINTERS)
                   "See [tame].")
  (TAMEP-LAMBDAP (POINTERS) "See [tame].")
+ (TAU (POINTERS) "See [tau-system].")
  (TAU-DATA
   (TAU-SYSTEM)
   "To see what tau knows about a function symbol
@@ -150241,7 +150873,7 @@ Logical Definitions
   returns (as an [error-triple], [30m[47m(mv nil ans state)[0m[0m) the current
   settings of the two flags.  For example:
 
-    ACL2 !>(tau-system)
+    ACL2 !>(tau-status)
      ((:SYSTEM NIL) (:AUTO-MODE T))
 
   intended to be self-explanatory.")
@@ -151888,7 +152520,7 @@ Subtopics
 
     (defun merge-bytes (b1 b2)
       ;; Combine two 8-bit bytes into a 16-bit result.
-      (declare (type (unsigned-byte-p 8) b1 b2))
+      (declare (type (unsigned-byte 8) b1 b2))
       (the (unsigned-byte 16)
            (logior (the (unsigned-byte 16) (ash b1 8))
                    b2)))
@@ -159501,9 +160133,9 @@ Subtopics
   (NUMBERS ACL2-BUILT-INS)
   "Recognizer for natural numbers that fit in a specified bit width
 
-  [30m[47m(Unsigned-byte-p bits x)[0m[0m is [30m[47mT[0m[0m when [30m[47mbits[0m[0m is a positive integer and [30m[47mx[0m[0m
-  is a nonnegative integer that fits into a bit-width of [30m[47mbits[0m[0m, i.e.,
-  [30m[47m0 <= x < 2^bits[0m[0m.
+  [30m[47m(Unsigned-byte-p bits x)[0m[0m is [30m[47mT[0m[0m when [30m[47mbits[0m[0m is a non-negative integer and
+  [30m[47mx[0m[0m is a nonnegative integer that fits into a bit-width of [30m[47mbits[0m[0m,
+  i.e., [30m[47m0 <= x < 2^bits[0m[0m.
 
   Note that a [type-spec] of [30m[47m(unsigned-byte i)[0m[0m for a variable [30m[47mx[0m[0m in a
   function's [30m[47m[declare][0m[0m form translates to a [guard] condition of
@@ -164165,7 +164797,7 @@ The Differences Between Well-Formed and Merely Tame Lambda Objects
   Acceptable Values
 
   Now we describe the values you may provide with the
-  [30m[47m:well-founded-guarantee[0m[0m keyword of the [30m[47m:meta[0m[0m and the
+  [30m[47m:well-formedness-guarantee[0m[0m keyword of the [30m[47m:meta[0m[0m and the
   [30m[47m:clause-processor[0m[0m rule-classes.
 
       General Forms:
@@ -169970,7 +170602,12 @@ Remarks on defaults
   Finally, the instruction is applied exactly as the [30m[47mrewrite[0m[0m
   instruction is applied, except instead of replacing the current
   subterm, the rule's instantiated conclusion is added to the end of
-  the list of top-level hypotheses of the goal.
+  the list of top-level hypotheses of the goal.  However, if the
+  current subterm has governors (IF tests) that are not top-level
+  hypotheses, then since these may have been used in relieving the
+  rule's hypotheses, the hypothesis added is instead the implication
+  whose hypotheses are those governors and whose conclusion is the
+  rule's instantiated conclusion.
 
   Note that as for the [30m[47mrewrite[0m[0m command, the substitution argument
   should be a list whose elements have the form [30m[47m(variable term)[0m[0m,
@@ -170034,7 +170671,7 @@ Remarks on defaults
 
   This is the same as [30m[47mup[0m[0m followed by [30m[47m(dive n-1)[0m[0m, where [30m[47mn[0m[0m is the
   position of the current subterm in its parent term in the
-  conclusion.  Thus in particular, the [30m[47mnx[0m[0m command fails if one is
+  conclusion.  Thus in particular, the [30m[47mbk[0m[0m command fails if one is
   already at the top of the conclusion.
 
   Also see [ACL2-pc::up], [ACL2-pc::dive], [ACL2-pc::top], and
@@ -171592,7 +172229,7 @@ Subtopics
   replay will abort and ``fail'', and the state-stack will revert to
   its value before the [30m[47mput[0m[0m instruction was executed.
 
-  If [30m[47m(put var expr)[0m[0m ``succeeds'', then [30m[47m(remove-abbreviation var)[0m[0m will
+  If [30m[47m(put var expr)[0m[0m ``succeeds'', then [30m[47m(remove-abbreviations var)[0m[0m will
   be executed at the end.
 
   [31;1mRemark[0m: The [30m[47mrestore[0m[0m command will revert the state-stack to its value

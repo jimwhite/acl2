@@ -56,6 +56,8 @@
 
 ;fixme: for things like IADD, make sure the bit patterns are the same regardless of whether the operands are signed or unsigned
 
+(local (in-theory (disable initialize-locals-aux-unroll))) ; todo
+
 (defthm class-name-listp-of-reverse-list
   (equal (class-name-listp (acl2::reverse-list x))
          (class-name-listp (true-list-fix x)))
@@ -3843,6 +3845,115 @@
                                   (method-program ; todo
                                    )))))
 
+;; todo: recharacterize as a loop?
+(defund arraycopy (src-contents srcpos dest-contents destpos length)
+  (declare (xargs :guard (and (true-listp src-contents) ; todo: tighten - split into bv arrays and ref arrays?
+                              (true-listp dest-contents) ; todo: tighten - split into bv arrays and ref arrays?
+                              (natp srcpos)
+                              (natp destpos)
+                              (natp length)
+                              (<= (+ srcpos length) (len src-contents))
+                              (<= (+ destpos length) (len dest-contents)))
+                  :guard-debug t
+                  ))
+  (if (zp length) ; todo: special case is due to the guard of subrange and update-subrange2
+      (true-list-fix dest-contents)
+    (acl2::update-subrange2 (len dest-contents)
+                            destpos
+                            ;;use bvplus 32 here?
+                            (+ destpos length -1)
+                            ;;TODO: Do the math using ACL2 integers and prove equivalent:
+                            ;;try: (decode-signed (bvplus 32 destpos (bvplus 32 length -1))) ;todo: fix the -1
+                            (acl2::subrange srcpos
+                                            ;;use bvplus31?
+                                            (+ srcpos length -1)
+                                            ;;TODO: Do the math using ACL2 integers and prove equivalent:
+                                            ;;try: (bvplus 32 srcpos (bvplus 32 length -1)) ;todo: fix the -1
+                                            src-contents)
+                            dest-contents)))
+
+(local (include-book "kestrel/lists-light/take" :dir :system))
+
+;; avoids the split on zero length
+(defthm arraycopy-redef
+  (implies (and (natp length)
+                ;; (true-listp dest-contents)
+                )
+           (equal (arraycopy src-contents srcpos dest-contents destpos length)
+                  (acl2::update-subrange2 (len dest-contents)
+                                          destpos
+                                          ;;use bvplus 32 here?
+                                          (+ destpos length -1)
+                                          ;;TODO: Do the math using ACL2 integers and prove equivalent:
+                                          ;;try: (decode-signed (bvplus 32 destpos (bvplus 32 length -1))) ;todo: fix the -1
+                                          (acl2::subrange srcpos
+                                                          ;;use bvplus31?
+                                                          (+ srcpos length -1)
+                                                          ;;TODO: Do the math using ACL2 integers and prove equivalent:
+                                                          ;;try: (bvplus 32 srcpos (bvplus 32 length -1)) ;todo: fix the -1
+                                                          src-contents)
+                                          dest-contents)))
+  :hints (("Goal" :in-theory (enable arraycopy))))
+
+(local (include-book "kestrel/lists-light/update-subrange" :dir :system))
+(local (include-book "kestrel/lists-light/subrange" :dir :system))
+
+(defthm bv-array-read-of-arraycopy
+  (implies (and (<= (+ srcpos length) (len src-contents))
+                (<= (+ destpos length) (len dest-contents))
+                (< index (len dest-contents))
+                (equal len (len dest-contents))
+                (natp srcpos)
+                (natp destpos)
+                (natp length)
+                (natp index))
+           (equal (acl2::bv-array-read width len index (arraycopy src-contents srcpos dest-contents destpos length))
+                  (if (or (< index destpos) ; todo: use bvlt
+                          (<= (+ destpos length) index))
+                      (acl2::bv-array-read width len index dest-contents)
+                    (acl2::bv-array-read width (len src-contents) (+ (- index destpos) srcpos) src-contents))))
+  :hints (("Goal" :in-theory (enable arraycopy acl2::bv-array-read-opener))))
+
+(defthm arraycopy-when-whole
+  (implies (and (equal srcpos 0)
+                (equal destpos 0)
+                (equal length (len dest-contents))
+                (equal length (len src-contents))
+                (true-listp src-contents)
+                (true-listp dest-contents))
+           (equal (arraycopy src-contents srcpos dest-contents destpos length)
+                  src-contents))
+  :hints (("Goal" :in-theory (enable arraycopy))))
+
+(local (include-book "kestrel/lists-light/append" :dir :system))
+
+(defthm len-of-arraycopy
+  (equal (len (arraycopy src-contents srcpos dest-contents destpos length))
+         (len dest-contents))
+  :hints (("Goal" :in-theory (enable arraycopy))))
+
+(defthm equal-of-nil-and-arraycopy
+  (implies (true-listp dest-contents)
+           (equal (equal nil (arraycopy src-contents srcpos dest-contents destpos length))
+                  (equal 0 (len dest-contents))))
+  :hints (("Goal" :in-theory (enable arraycopy))))
+
+(defthm equal-of-arraycopy-and-nil
+  (implies (true-listp dest-contents)
+           (equal (equal (arraycopy src-contents srcpos dest-contents destpos length) nil)
+                  (equal 0 (len dest-contents))))
+  :hints (("Goal" :in-theory (enable arraycopy))))
+
+;; todo: we need the element width, if it's an array of BVs
+;; (thm
+;;  (implies (posp length)
+;;           (equal (arraycopy src-contents srcpos dest-contents destpos length)
+;;                  (arraycopy src-contents
+;;                             (+ 1 srcpos)
+;;                             (bv-array-write .. dest-contents)
+;;                             (+ 1 destpos)
+;;                             (+ -1 length)))))
+
 ;FFFIXME add lots of checks for exceptions
 ;see http://java.sun.com/j2se/1.4.2/docs/api/java/lang/System.html#arraycopy(java.lang.Object,%20int,%20java.lang.Object,%20int,%20int)
 (defun execute-java.lang.System.arraycopy (th s)
@@ -3860,49 +3971,55 @@
       (if (null-refp src)
           (prog2$ (cw "ERROR: Trying to call arraycopy with a NULL src.")
                   (obtain-and-throw-exception *NullPointerException* 'arraycopy th s))
-        ;;ffixme check that src and dest point to okay things.  Do these 5 checks:
-        ;; The src argument refers to an object that is not an array.
-        ;; The dest argument refers to an object that is not an array.
-        ;; The src argument and dest argument refer to arrays whose component types are different primitive types.
-        ;; The src argument refers to an array with a primitive component type and the dest argument refers to an array with a reference component type.
-        ;; The src argument refers to an array with a reference component type and the dest argument refers to an array with a primitive component type.
-        (if (or (acl2::sbvlt 32 srcpos 0)
-                (acl2::sbvlt 32 destpos 0)
-                (acl2::sbvlt 32 length 0))
-            (obtain-and-throw-exception *ArrayIndexOutOfBoundsException* (list 'arraycopy (decode-signed srcpos) (decode-signed destpos) (decode-signed length) src dest) th s) ;ffixme this should actually be an IndexOutOfBoundsException?  add that to the list of built-in classes?
-          (let* ((src-contents (acl2::get-field src (acl2::array-contents-pair) heap))
-                 (dest-contents (acl2::get-field dest (acl2::array-contents-pair) heap))
-                 (src-length (len src-contents)) ;a usb31
-                 (dest-length (len dest-contents))) ;a usb31
-            ;; We use BVMINUS here to prevent overflow when adding
-            ;; srcPos+length and destPos+length.  The difference is the number
-            ;; of elements that can be safely copied.
-            (if (or (acl2::sbvlt 32 (bvminus 32 src-length srcpos) length)
-                    (acl2::sbvlt 32 (bvminus 32 dest-length destpos) length))
-                (obtain-and-throw-exception *ArrayIndexOutOfBoundsException* (list 'arraycopy src (decode-signed srcpos) dest (decode-signed destpos) (decode-signed length)) th s) ;ffixme this should actually be an IndexOutOfBoundsException?  add that to the list of built-in classes?
-              ;;fixme more checks here
-              (modify th s
-                      :pc (+ 3 ;the length of the invokestatic instruction
-                             (pc (thread-top-frame th s)))
-                      :stack (popn-operands 5 (stack (thread-top-frame th s)))
-                      :heap (acl2::set-field (addressfix dest)
-                                             (acl2::array-contents-pair)
-                                             ;;i saw a case where it was tricky to recover the length of this:
-                                             ;;also, what do we know about the return type?
-                                             (acl2::update-subrange2 dest-length
-                                                                     (decode-signed-non-neg destpos)
-                                                                     ;;use bvplus 32 here?
-                                                                     (+ (decode-signed-non-neg destpos) (decode-signed-non-neg length) -1)
-                                                                     ;;TODO: Do the math using ACL2 integers and prove equivalent:
-                                                                     ;try:(decode-signed (bvplus 32 destpos (bvplus 32 length -1))) ;todo: fix the -1
-                                                                     (acl2::subrange (decode-signed-non-neg srcpos)
-                                                                                     ;;use bvplus31?
-                                                                                     (+ (decode-signed-non-neg srcpos) (decode-signed-non-neg length) -1)
-                                                                                     ;;TODO: Do the math using ACL2 integers and prove equivalent:
-                                                                                     ;;try: (bvplus 32 srcpos (bvplus 32 length -1)) ;todo: fix the -1
-                                                                                     src-contents)
-                                                                     dest-contents)
-                                             heap)))))))))
+        (let ((src-type (acl2::get-class src heap))
+              (dest-type (acl2::get-class dest heap)))
+          (if (or (not (array-typep src-type))
+                  (not (array-typep dest-type)))
+              (obtain-and-throw-exception *ArrayStoreException* (list 'arraycopy src (decode-signed srcpos) dest (decode-signed destpos) (decode-signed length)) th s)
+            (let ((src-component-type (get-array-component-type src-type))
+                  (dest-component-type (get-array-component-type dest-type)))
+              (if (or (and (primitive-typep src-component-type) (primitive-typep dest-component-type) (not (equal src-component-type dest-component-type)))
+                      (and (primitive-typep src-component-type) (reference-typep dest-component-type))
+                      (and (reference-typep src-component-type) (primitive-typep dest-component-type)))
+                  (obtain-and-throw-exception *ArrayStoreException* (list :arraycopy-bad-component-types src src-type src-component-type dest dest-type dest-component-type) th s)
+                (if (or (acl2::sbvlt 32 srcpos 0)
+                        (acl2::sbvlt 32 destpos 0)
+                        (acl2::sbvlt 32 length 0))
+                    (obtain-and-throw-exception *ArrayIndexOutOfBoundsException* (list 'arraycopy (decode-signed srcpos) (decode-signed destpos) (decode-signed length) src dest) th s) ;ffixme this should actually be an IndexOutOfBoundsException?  add that to the list of built-in classes?
+                  (let* ((src-contents (acl2::get-field src (acl2::array-contents-pair) heap))
+                         (dest-contents (acl2::get-field dest (acl2::array-contents-pair) heap))
+                         (src-length (len src-contents)) ;a usb31
+                         (dest-length (len dest-contents))) ;a usb31
+                    ;; We use BVMINUS here to prevent overflow when adding
+                    ;; srcPos+length and destPos+length.  The difference is the number
+                    ;; of elements that can be safely copied.
+                    (if (or (acl2::sbvlt 32 (bvminus 32 src-length srcpos) length)
+                            (acl2::sbvlt 32 (bvminus 32 dest-length destpos) length))
+                        (obtain-and-throw-exception *ArrayIndexOutOfBoundsException* (list 'arraycopy src (decode-signed srcpos) dest (decode-signed destpos) (decode-signed length)) th s) ;ffixme this should actually be an IndexOutOfBoundsException?  add that to the list of built-in classes?
+                      ;;fixme more checks here
+                      (modify th s
+                              :pc (+ 3 ;the length of the invokestatic instruction
+                                     (pc (thread-top-frame th s)))
+                              :stack (popn-operands 5 (stack (thread-top-frame th s)))
+                              :heap (acl2::set-field (addressfix dest)
+                                                     (acl2::array-contents-pair)
+                                                     ;; ;;i saw a case where it was tricky to recover the length of this:
+                                                     ;; ;;also, what do we know about the return type?
+                                                     ;; (acl2::update-subrange2 dest-length
+                                                     ;;                         (decode-signed-non-neg destpos)
+                                                     ;;                         ;;use bvplus 32 here?
+                                                     ;;                         (+ (decode-signed-non-neg destpos) (decode-signed-non-neg length) -1)
+                                                     ;;                         ;;TODO: Do the math using ACL2 integers and prove equivalent:
+                                                     ;;                         ;try:(decode-signed (bvplus 32 destpos (bvplus 32 length -1))) ;todo: fix the -1
+                                                     ;;                         (acl2::subrange (decode-signed-non-neg srcpos)
+                                                     ;;                                         ;;use bvplus31?
+                                                     ;;                                         (+ (decode-signed-non-neg srcpos) (decode-signed-non-neg length) -1)
+                                                     ;;                                         ;;TODO: Do the math using ACL2 integers and prove equivalent:
+                                                     ;;                                         ;;try: (bvplus 32 srcpos (bvplus 32 length -1)) ;todo: fix the -1
+                                                     ;;                                         src-contents)
+                                                     ;;                         dest-contents)
+                                                     (arraycopy src-contents (decode-signed-non-neg srcpos) dest-contents (decode-signed-non-neg destpos) (decode-signed-non-neg length))
+                                                     heap)))))))))))))
 
 (defund is-java.lang.System.arraycopy (obj-class-name method-name descriptor)
   (declare (xargs :guard t))
@@ -4516,7 +4633,8 @@
                                      jvm-instruction-okayp
                                      instructionp-redef
                                      instruction-args
-                                     instruction-argsp))))
+                                     instruction-argsp
+                                     arraycopy))))
 
 
 ; (:INVOKESTATIC class-name method-name method-descriptor formal-slot-count)

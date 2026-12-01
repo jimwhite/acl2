@@ -61,6 +61,7 @@
      "             :include-dirs       ...  ; default nil"
      "             :process            ...  ; default :validate"
      "             :const              ...  ; required, no default"
+     "             :strict-merge       ...  ; default t"
      "             :keep-going         ...  ; default nil"
      "             :ienv               ...  ; default (ienv-default)"
      "  )"))
@@ -132,7 +133,9 @@
       "Specifies arguments to pass to the external preprocessor.")
      (xdoc::p
       "This must evaluate to a list of strings
-       or to an omap from strings to lists of strings.")
+       or to an omap from strings to lists of strings.
+       Such an omap may be obtained from a compilation database
+       via @(tsee defpreprocess-map).")
      (xdoc::p
       "If @(':preprocess') is @('nil') or @(':internal'),
        the @(':preprocess-args') input must evaluate to @('nil').")
@@ -280,7 +283,18 @@
        These processing levels are orthogonal to
        the preprocessing specified by @(':preprocess'),
        since they apply equally to
-       either the original or the preprocessed files."))
+       either the original or the preprocessed files.")
+     (xdoc::p
+      "Unless the internal preprocessor is used,
+       each file goes through all the required stages
+       (preprocessing, if any, and the processing levels up to @(':process'))
+       before the next file is processed,
+       so the intermediate results of a file
+       are not kept while the other files are processed.
+       With the internal preprocessor,
+       each stage is applied to all the files before the next stage,
+       because @('#include') directives preserved by the internal preprocessor
+       make the disambiguation of a file involve the files it includes."))
 
     (xdoc::desc
      "@(':const') &mdash; required, no default"
@@ -326,13 +340,40 @@
        let @('*const*') be the name of this constant."))
 
     (xdoc::desc
+     "@(':strict-merge') &mdash; default @('t')"
+     (xdoc::p
+      "Boolean flag saying whether validation rejects
+       an identifier with external linkage
+       declared with incompatible types in different files.
+       This makes the behavior undefined [C17:6.2.7/2],
+       but it violates no constraint,
+       and compilers and linkers accept it,
+       so it may occur in practical code.")
+     (xdoc::p
+      "When @('t'), such declarations are rejected.
+       When @('nil'), they are accepted,
+       and the information about the identifier merged across the files
+       ignores the declarations whose types are incompatible with
+       the type merged from the files before them,
+       in the order of their paths
+       (see @(tsee valid-merge-externals-loop)).
+       This flag does not affect validation within each file.")
+     (xdoc::p
+      "The flag becomes part of the code ensemble
+       that is the value of the constant @('*const*')."))
+
+    (xdoc::desc
      "@(':keep-going') &mdash; default @('nil')"
      (xdoc::p
       "Boolean flag saying whether to keep going after failing to input a file.
        When @('t'), files which fail parsing, disambiguation, or validation
-       are dropped and the relevant error is printed.
-       Furthermore, at the end of each stage, if any file has failed,
-       then the fraction of successful files is also printed.")
+       are dropped and the relevant error is printed;
+       unless the internal preprocessor is used,
+       so are files which cannot be read or preprocessed.
+       Furthermore, if any file has failed,
+       the fraction of successful files is also printed:
+       at the end, unless the internal preprocessor is used,
+       and otherwise at the end of each stage.")
      (xdoc::p
       "This flag is provided primarily for debugging purposes.
        Successful validation of later files following the first failure

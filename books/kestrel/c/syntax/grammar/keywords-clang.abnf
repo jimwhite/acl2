@@ -17,14 +17,12 @@
 ; The Clang documentation does not seem to have
 ; a clear list of all their additional keywords in the style of [C17] and [C23].
 ; The list is inferred from the documentation,
-; but the lists may be incomplete, and it will be extended as needed.
+; but the list may be incomplete, and it will be extended as needed.
 
 keyword-clang = %s"__datasizeof"
               / %s"_ExtInt"
               / %s"__imag"
               / %s"__real"
-              / %s"__complex"
-              / %s"__complex__"
               / %s"__const"
               / %s"__const__"
               / %s"__nullptr"
@@ -34,3 +32,6 @@ keyword-clang = %s"__datasizeof"
               / %s"_Null_unspecified"
               / %s"_Nullable"
               / %s"_Nullable_result"
+              / %s"__builtin_bit_cast"
+              / %s"__float128"
+              / %s"__bf16"

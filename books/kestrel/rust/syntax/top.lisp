@@ -12,16 +12,25 @@
 
 (include-book "positions")
 (include-book "spans")
-(include-book "unicode-characters")
-(include-book "unicode-xid")
 (include-book "keywords")
 (include-book "tokens")
 (include-book "token-trees")
 (include-book "token-tree-operations")
 (include-book "grammar")
 (include-book "extra-grammatical-restrictions")
+(include-book "lexing-uniqueness")
 (include-book "lexer")
+(include-book "lexer-correctness")
+(include-book "lexer-tree-completeness")
+(include-book "lexer-maximal-munch")
+(include-book "lexer-completeness")
 (include-book "tokenizer")
+(include-book "tokenizer-correctness")
+(include-book "token-tree-builder")
+(include-book "input-format")
+(include-book "source-units")
+(include-book "text-direction-check")
+(include-book "differential-testing")
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
@@ -34,7 +43,7 @@
     "This directory provides the tool-oriented syntax track
      of the Rust library, in the @('\"RUST$\"') package:
      lexing (including token trees, the currency of macro expansion),
-     parsing, and eventually printing of Rust source code,
+     parsing, and printing of Rust source code,
      aiming at the full surface language.
      The language formalization track,
      in the @('\"RUST\"') package (see @(see rust::rust)),
@@ -42,5 +51,66 @@
      This two-track organization, and the @('$') package-name convention,
      follow the C library (see @(see c$::syntax-for-tools)).")
    (xdoc::p
-    "This is work in progress."))
+    "This is work in progress.
+     At this time of writing,
+     the lexical grammar, lexer, and tokenizer cover
+     whitespace, comments,
+     identifiers (with the characters that Unicode 16.0.0 allows in them,
+     as in rustc 1.87.0), keywords, lifetimes,
+     integer and float literals,
+     character, byte, and string literals of all kinds
+     (including raw strings and C strings),
+     punctuation, and delimiters,
+     in the editions 2021 and 2024.
+     The lexer and the tokenizer are tested against rustc
+     (see @(see differential-testing)),
+     and @(see related-lexer-descriptions) relates our grammar
+     to other descriptions of Rust's lexical structure.
+     The side conditions of the lexical grammar
+     have declarative specifications
+     (see @(see extra-grammatical-restrictions));
+     the lexer and the tokenizer are tested against them.
+     The specification of lexing is proved to allow
+     at most one way to split an input into lexemes
+     (see @(see lexing-uniqueness)).
+     The lexer is proved to satisfy its specification,
+     maximal munch included:
+     when it succeeds, its result is a lexing
+     that the specification allows
+     (see @(see lexer-correctness) and @(see lexer-maximal-munch)).
+     It is also proved to succeed
+     on every input that has such a lexing
+     (see @(see lexer-completeness)):
+     so the lexer and the specification accept the same inputs,
+     and split them into lexemes in the same way.
+     The tokenizer is proved to reject a correct lexing
+     exactly when the lexing violates one of the two side conditions
+     that are left to it,
+     and to make keyword tokens of exactly the keywords of the edition
+     (see @(see tokenizer-correctness)):
+     so it succeeds on exactly the inputs
+     that are lexically valid in the edition.
+     The tokenizer gives each identifier token its name
+     in Unicode Normalization Form C, as rustc does,
+     and keeps its spelling.
+     The token-tree builder groups the tokens into token trees,
+     by matching delimiters;
+     it is proved to invert the flattening of well-formed token trees.
+     The input format covers what precedes lexing
+     (UTF-8 decoding, the byte order mark,
+     CRLF normalization, a leading shebang),
+     from the bytes of a source file,
+     which it is proved to keep in full.
+     A source unit holds the text of a file
+     with all its lexemes, whitespace and comments included;
+     the spans of tokens are offsets into that text,
+     and every source unit that is made is proved
+     to give back its text from its lexemes.
+     A separate check finds the comments and literals of a source unit
+     that have characters that change the direction of text,
+     as two lints of rustc do
+     (see @(see text-direction-check));
+     a source unit in which it finds nothing
+     is proved to have none of these characters after a leading shebang.
+     Parsing and printing are future work."))
   :order-subtopics t)

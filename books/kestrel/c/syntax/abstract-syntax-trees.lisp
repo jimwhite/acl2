@@ -14,7 +14,7 @@
 (include-book "unicode-characters")
 
 (include-book "kestrel/fty/dec-digit-char-list" :dir :system)
-(include-book "kestrel/fty/deftreeset" :dir :system)
+(include-book "kestrel/fty/deftset" :dir :system)
 (include-book "kestrel/fty/hex-digit-char-list" :dir :system)
 (include-book "kestrel/fty/oct-digit-char-list" :dir :system)
 (include-book "std/basic/two-nats-measure" :dir :system)
@@ -211,7 +211,7 @@
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
-(fty::deftreeset ident-set
+(fty::deftset ident-set
   :short "Fixtype of sets of identifiers."
   :elt-type ident
   :pred ident-setp
@@ -221,14 +221,14 @@
   (defrulel ident-setp-of-insert-all
     (implies (and (ident-listp idents)
                   (ident-setp set))
-             (ident-setp (treeset::insert-all idents set)))
+             (ident-setp (tset::insert-all idents set)))
     :induct t
-    :enable treeset::insert-all)
+    :enable tset::insert-all)
 
   (defrule ident-setp-of-from-list
     (implies (ident-listp idents)
-             (ident-setp (treeset::from-list idents)))
-    :enable treeset::from-list))
+             (ident-setp (tset::from-list idents)))
+    :enable tset::from-list))
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
@@ -959,7 +959,7 @@
    (xdoc::p
     "We wrap the Unicode character in this fixtype for more abstraction,
      and to facilitate the addition of restrictions on the character,
-     namely that the character cannot be @('>') or a new-line,
+     namely that the character cannot be a double quote or a new-line,
      but for now we do not capture this restriction."))
   ((code unichar))
   :pred q-char-p
@@ -1059,11 +1059,11 @@
      @('__imag__').
      The latter three are GCC extensions; see the ABNF grammar.
      For @(':alignof'), we keep track of the underscore variant;
-     note that the variant without underscores
+     note that the @(':none') variant of @(tsee keyword-uscores)
      represents the standard @('_Alignof'),
-     not the non-existing @('alignof'),
      while the other two represent @('__alignof') and @('__alignof__');
-     see the ABNF grammar."))
+     see the ABNF grammar.
+     The C23 @('alignof') spelling is not yet represented in this fixtype."))
   (:address ())
   (:indir ())
   (:plus ())
@@ -1200,17 +1200,22 @@
      @('auto'), and
      @('register').")
    (xdoc::p
+    "The @('uscore') flag keeps track of the keyword:
+     @('t') for @('_Thread_local'); @('nil') for @('thread_local').")
+   (xdoc::p
     "We also include the @('__thread') storage class specifier
      as a GCC extension and variant of @('_Thread_local'). See "
     (xdoc::ahref "https://gcc.gnu.org/onlinedocs/gcc/Thread-Local.html"
                  "``Thread-Local Storage")
-    " in the GCC documentation."))
+    " in the GCC documentation.
+     Clang also supports this extension."))
   (:typedef ())
   (:extern ())
   (:static ())
-  (:thread ((local bool)))
+  (:thread-local ((uscore bool)))
   (:auto ())
   (:register ())
+  (:thread ()) ; GCC/Clang
   :pred stor-specp
   :layout :fulltree)
 
@@ -1249,10 +1254,13 @@
      These are captured by adding underscore information
      to the @(':volatile') case.")
    (xdoc::p
-    "we also include the GCC extensions for x86 named address spaces.
+    "We also include the GCC extensions for x86 named address spaces.
      See the ABNF grammar.")
    (xdoc::p
     "We also include the Clang extensions for nullability qualifiers.
+     See the ABNF grammar.")
+   (xdoc::p
+    "We also include the CHERI extension @('__capability').
      See the ABNF grammar."))
   (:const ())
   (:restrict ((uscores keyword-uscores)))
@@ -1264,6 +1272,7 @@
   (:null-unspecified ())
   (:nullable ())
   (:nullable-result ())
+  (:capability ())
   :pred type-qualp
   :layout :fulltree)
 
@@ -1525,11 +1534,11 @@
        For the same reason as @('sizeof'),
        we include an ambiguous case for @('_Alignof') (and keyword variants).
        The @(':alignof') case includes an indication of the underscore variant.
-       Note that the variant without underscores
+       Note that the @(':none') variant of @(tsee keyword-uscores)
        represents the standard @('_Alignof'),
-       not the non-existing @('alignof'),
        while the other two represent @('__alignof') and @('__alignof__');
        see the ABNF grammar.
+       The C23 @('alignof') spelling is not yet represented in this fixtype.
        Presumably, @('_Alignof') was added to the grammar
        after @('__alignof') and @('__alignof__') were GCC extensions.")
      (xdoc::p
@@ -1733,7 +1742,19 @@
        because its second argument is a type name, not an expression.
        The first argument is an expression.")
      (xdoc::p
-      "As a GCC extesntion, we include
+      "As a GCC extension, we include calls of
+       the built-in function @('__builtin_convertvector').
+       This is not a regular function,
+       because its second argument is a type name, not an expression.
+       The first argument is an expression.")
+     (xdoc::p
+      "As a Clang extension, we include calls of
+       the built-in function @('__builtin_bit_cast').
+       This is not a regular function,
+       because its first argument is a type name, not an expression.
+       The second argument is an expression.")
+     (xdoc::p
+      "As a GCC extension, we include
        expressions preceded by @('__extension__').
        See our ABNF grammar."))
     (:ident ((ident ident)
@@ -1800,7 +1821,6 @@
     (:cast/logand-ambig ((type/arg1 amb-expr/tyname)
                          (inc/dec inc/dec-op-list)
                          (arg/arg2 expr)))
-    ;; GCC extensions:
     (:stmt ((stmt comp-stmt)))
     (:tycompat ((type1 tyname)
                 (type2 tyname)))
@@ -1808,6 +1828,10 @@
                 (member member-designor)))
     (:va-arg ((list expr)
               (type tyname)))
+    (:convertvector ((vec expr)
+                     (type tyname)))
+    (:bit-cast ((type tyname)
+                (arg expr)))
     (:extension ((expr expr)))
     :pred exprp
     :layout :fulltree
@@ -1933,23 +1957,33 @@
       "We model @('typedef-name')
        by inlining the type name into the @(':typedef') case of this fixtype.")
      (xdoc::p
-      "We include the GCC extension variant keywords
+      "We include the GCC/Clang extension variant keywords
        @('__signed') and @('__signed__') of @('signed').
        An indicator of which variant is included
        in the @(':signed') case of this fixtype.")
+     (xdoc::p
+      "The @('uscore') flag in the @(':bool') case keeps track of the keyword:
+       @('t') for @('_Bool'); @('nil') for @('bool'), which is only in C23.")
+     (xdoc::p
+      "We include the GCC/Clang variant keywords
+       @('__complex') and @('__complex__') of @('_Complex').
+       An indicator of which variant is included
+       in the @(':complex') case of this fixtype.
+       Note that the @(':none') case of @(tsee keyword-uscores)
+       corresponds to @('_Complex'), which has an underscore,
+       but has no double underscores;
+       so @(tsee keyword-uscores) can be regarded as
+       indicating double (not single) underscores,
+       as in the @(':signed') summand of this fixtype.")
      (xdoc::p
       "We also include the GCC extension @('__int128'),
        which is a (non-standard) integer type: see "
       (xdoc::ahref
        "https://gcc.gnu.org/onlinedocs/gcc/_005f_005fint128.html"
        "@('https://gcc.gnu.org/onlinedocs/gcc/_005f_005fint128.html')")
-      ". We also support the @('__int128_t') variant syntax.
-       This form does not appear to be documented,
-       but has been observed in real code and is accepted by GCC.")
+      ".")
      (xdoc::p
       "We also include the GCC extensions
-       @('__float80'),
-       @('__float128'),
        @('_Float16'),
        @('_Float16x'),
        @('_Float32'),
@@ -1964,23 +1998,28 @@
        "@('https://gcc.gnu.org/onlinedocs/gcc/Floating-Types.html')")
       ".")
      (xdoc::p
-      "We also include the GCC extension @('__builtin_va_list'),
-       whch is a type.
-       Although we did not see it in the GCC documentation,
-       we encountered it in practical code,
-       and we indeed verified that it is accepted as a type
-       in at least an implementation of GCC in macOS.")
+      "We also include @('__float128') and @('__bf16'),
+       which are floating types.
+       These are keywords in Clang.
+       In GCC they are built-in @('typedef') names (see @(see built-ins)),
+       which fall under the @(':typedef') case.")
      (xdoc::p
       "As a GCC extension, we allow a structure type specifier with no members,
        and with an optional name; see the ABNF grammar.")
      (xdoc::p
-      "As a GCC extension, we include @('typeof'),
-       along with its variants @('__typeof') and @('__typeof__').
+      "We include @('typeof'),
+       which is standard in C23 [C23:6.7.3.6]
+       and a GCC extension in earlier versions of C,
+       along with its GCC variants @('__typeof') and @('__typeof__').
        The argument may be an expression or a type name,
        and therefore we also need to include the ambiguous possibility.")
      (xdoc::p
       "As a GCC extension, we include @('__auto_type');
-       see the ABNF grammar."))
+       see the ABNF grammar.")
+     (xdoc::p
+      "We also include the CHERI extension @('__intcap'),
+       which is a (non-standard) integer type.
+       See the ABNF grammar."))
     (:void ())
     (:char ())
     (:short ())
@@ -1990,8 +2029,8 @@
     (:double ())
     (:signed ((uscores keyword-uscores-p)))
     (:unsigned ())
-    (:bool ())
-    (:complex ())
+    (:bool ((uscore bool)))
+    (:complex ((uscores keyword-uscores-p)))
     (:atomic ((type tyname)))
     (:struct ((spec struni-spec)
               (info any)))
@@ -2001,8 +2040,7 @@
     (:typedef ((name ident)
                (info any)))
     ;; GCC extensions:
-    (:int128 ((uscoret bool)))
-    (:locase-float80 ())
+    (:int128 ())
     (:locase-float128 ())
     (:float16 ())
     (:float16x ())
@@ -2012,7 +2050,7 @@
     (:float64x ())
     (:float128 ())
     (:float128x ())
-    (:builtin-va-list ())
+    (:bf16 ())
     (:struct-empty ((attribs attrib-spec-list)
                     (name? ident-option)
                     (info any)))
@@ -2023,6 +2061,8 @@
     (:typeof-ambig ((expr/type amb-expr/tyname)
                     (uscores keyword-uscores-p)))
     (:auto-type ())
+    ;; CHERI extensions:
+    (:intcap ())
     :pred type-specp
     :layout :fulltree
     :measure (two-nats-measure (acl2-count x) 0))
@@ -2686,8 +2726,13 @@
      (xdoc::p
       "To make this definition simpler,
        we allow an absent name and no enumerators,
-       even though this is disallowed in the concrete syntax."))
-    ((name? ident-option)
+       even though this is disallowed in the concrete syntax.")
+     (xdoc::p
+      "As a GCC extension, we allow zero or more attribute specifiers.
+       In the concrete syntax, these come just after @('enum');
+       see the ABNF grammar."))
+    ((attribs attrib-spec-list) ; GCC extension
+     (name? ident-option)
      (enumers enumer-list)
      (final-comma bool))
     :pred enum-specp
@@ -3774,7 +3819,7 @@
     (xdoc::topstring
      (xdoc::p
       "These represent @('#else') directives,
-       and all the translation items that immediately follow the @('#elif'),
+       and all the translation items that immediately follow the @('#else'),
        until and excluding the @('#endif') that is at the same nesting level.
        This is used when these preprocessing constructs
        are preserved by our preprocessor,

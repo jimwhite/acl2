@@ -1515,27 +1515,6 @@
 
        (error "Unrecognized op in push-wormhole-undo-formi, ~s." op)))))
 
-; The following symbol is the property under which we store Common
-; Lisp streams on the property lists of channels.
-
-(defconstant *open-input-channel-key*
-  'acl2_invisible::|Open Input Channel Key|)
-
-; The following symbol is the property under which we store the types
-; of Common Lisp streams on the property lists of channels.
-
-(defconstant *open-input-channel-type-key*
-  'acl2_invisible::|Open Input Channel Type Key|)
-
-(defconstant *open-output-channel-key*
-  'acl2_invisible::|Open Output Channel Key|)
-
-(defconstant *open-output-channel-type-key*
-  'acl2_invisible::|Open Output Channel Type Key|)
-
-(defconstant *non-existent-stream*
-  'acl2_invisible::|A Non-Existent Stream|)
-
 ; We get ready to handle errors in such a way that they return to the
 ; top level logic loop if we are under it.
 
@@ -3212,6 +3191,9 @@ evaluated.  See :DOC certify-book, in particular, the discussion about ``Step
 
 (defun return-last-fn (qfn)
 
+; Warning: Keep the following in sync with handling of 'return-last in
+; translate11.
+
 ; Return nil unless qfn is of the form (quote s) for a symbol s.
 
   (declare (xargs :guard t))
@@ -4008,6 +3990,43 @@ evaluated.  See :DOC certify-book, in particular, the discussion about ``Step
         acl2_*1*_acl2::member-equal
         acl2_*1*_acl2::brr-data-mirror))
 
+; The next form was written by AI (including comments), for use in to-df.
+; Although AI restricted to CCL, we have applied the fix to GCL as well after
+; books/system/tests/to-df-overflow-infinity-ccl-only.lisp failed to certify.
+; It is fine to add other Lisps as needed.
+
+; <<Start AI fix 0>>
+
+#+(and (or ccl gcl) (not acl2-loop-only))
+(eval-when (:compile-toplevel :load-toplevel :execute)
+
+(declaim (inline ccl-to-df-check))
+(defun ccl-to-df-check (f x)
+
+; CCL (at least through Version 1.14) can return an infinity, instead of
+; signaling floating-point-overflow, when converting a rational just below
+; 2^1024 in magnitude to a double-float; see
+; https://github.com/Clozure/ccl/issues/748.  For example:
+
+;   ? (float (1- (expt 2 1024)) 0d0)
+;   1D++0
+
+; Since (rational +infinity) is 2^1024 in CCL, such a result let us prove nil,
+; e.g., by evaluating (df/ 1 (to-df r)) to 0.  So we signal the overflow that
+; the conversion should have signaled, as SBCL does and as CCL itself does for
+; 2^1024 and beyond.  Here f is the result of (float x 0.0D0).
+
+  (declare (type double-float f))
+  (if (and (<= f most-positive-double-float)
+           (>= f most-negative-double-float))
+      f
+    (error 'floating-point-overflow
+           :operation 'float
+           :operands (list x 0.0D0))))
+)
+
+; <<End AI fix 0>>
+
 #-acl2-loop-only
 (defmacro to-df (x)
 
@@ -4052,16 +4071,25 @@ evaluated.  See :DOC certify-book, in particular, the discussion about ``Step
 ; Fortunately, even though that's unfortunate, it doesn't seem to be important
 ; for our purposes.
 
+; AI discovered that CCL can return an infinite value; see
+; books/system/tests/ratio-overflow-infinity-ccl-only.lisp.  So it suggested
+; adding the #+ccl code below; see also ccl-to-df-check.
+
   (cond ((rationalp x) ; compute suitable constant at compile time
-         (float x 0.0D0))
+         #-(or ccl gcl) (float x 0.0D0)
+         #+(or ccl gcl) (ccl-to-df-check (float x 0.0D0) x))
         ((and (consp x)
               (eq (car x) 'quote)
               (consp (cdr x))
               (rationalp (cadr x))
               (null (cddr x)))
-         (float (cadr x) 0.0D0))
+         #-(or ccl gcl) (float (cadr x) 0.0D0)
+         #+(or ccl gcl) (ccl-to-df-check (float (cadr x) 0.0D0) (cadr x)))
         (t
-         `(float ,x 0.0D0))))
+         #-(or ccl gcl) `(float ,x 0.0D0)
+         #+(or ccl gcl) (let ((var (gensym "TO-DF-ARG")))
+                          `(let ((,var ,x))
+                             (ccl-to-df-check (float ,var 0.0D0) ,var))))))
 
 (defun boolean-listp (lst)
   (declare (xargs :guard t))
@@ -12268,7 +12296,7 @@ evaluated.  See :DOC certify-book, in particular, the discussion about ``Step
         (and (true-listp dimensions)
              (do ((tl dimensions (cdr tl)))
                  ((null tl) t)
-                 (let ((dim (car dimensions)))
+                 (let ((dim (car tl)))
                    (or (and (integerp dim)
                             (<= 0 dim)
                             (< dim array-dimension-limit))
@@ -12276,7 +12304,7 @@ evaluated.  See :DOC certify-book, in particular, the discussion about ``Step
              (< (let ((prod 1))
                   (do ((tl dimensions (cdr tl)))
                       ((null tl))
-                      (setq prod (* prod (car dimensions))))
+                      (setq prod (* prod (car tl))))
                   prod)
                 *our-array-total-size-limit*)))
       t
@@ -13842,7 +13870,14 @@ evaluated.  See :DOC certify-book, in particular, the discussion about ``Step
     (cond
      ((null old)
       (compress1 name ar))
-     ((eq (car old) ar)
+     ((and (eq (car old) ar)
+
+; The alist associated with name is not necessarily compressed, since aset1 may
+; have consed a pair onto it.  But if it starts with the header, then it was
+; returned by compress1 or by the recompression in aset1; so it is compressed
+; (or else its :order is nil, in which case compress1 returns it unchanged).
+
+           (eq (caar ar) :header))
       ar)
      (t (prog2$ (flush-compress name)
                 (compress1 name ar))))))
@@ -15060,7 +15095,7 @@ evaluated.  See :DOC certify-book, in particular, the discussion about ``Step
      (illegal-to-certify-message . nil))
    `((in-local-flg . nil)
      (in-prove-flg . nil)
-     (in-verify-flg . nil)           ; value can be set to the ld-level
+     (in-verify-flg . nil) ; value can be t, nil, or (in verify) the ld-level
      (including-uncertified-p . nil) ; valid only during include-book
      (inhibit-er-hard . nil)
      (inhibit-output-lst . (summary)) ; Without this setting, initialize-acl2
@@ -17945,20 +17980,6 @@ evaluated.  See :DOC certify-book, in particular, the discussion about ``Step
   (prog2$ (check-null-or-natp n 'print-right-margin)
           (f-put-global 'print-right-margin n state)))
 
-#-acl2-loop-only
-(defmacro get-input-stream-from-channel (channel)
-  (list 'get
-        channel
-        (list 'quote *open-input-channel-key*)
-        (list 'quote *non-existent-stream*)))
-
-#-acl2-loop-only
-(defmacro get-output-stream-from-channel (channel)
-  (list 'get
-        channel
-        (list 'quote *open-output-channel-key*)
-        (list 'quote *non-existent-stream*)))
-
 (defun raw-print-vars-alist (print-control-defaults-tail)
 
 ; At the top level, print-control-defaults-tail is *print-control-defaults*.
@@ -19263,13 +19284,25 @@ evaluated.  See :DOC certify-book, in particular, the discussion about ``Step
                        (open-input-channel-any-p1 channel state-state))))
   #-acl2-loop-only
   (cond ((live-state-p state-state)
-         (cond (*wormholep*
-                (wormhole-er 'close-input-channel (list channel))))
+         (when *wormholep*
+           (wormhole-er 'close-input-channel (list channel)))
          (return-from
           close-input-channel
           (progn
             (increment-file-clock-raw)
             (let ((stream (get channel *open-input-channel-key*)))
+              (when (eq stream *standard-input*)
+
+; This case might seem impossible because channel is expected to be
+; acl2-input-channel::standard-character-input-0, which violates the guard.
+; But if a :program mode function call leads to the present call of
+; close-input-channel, then the guard need not hold, so we make sure to cause
+; an error here.  We cause an error and check the stream (rather than the
+; channel) because the potential is there to get into an infinite loop if
+; *standard-input* is closed; indeed, this has happened with SBCL.
+
+                (error "It is illegal to close a channel corresponding to ~%~
+                        the Lisp *standard-input* stream."))
               (remprop channel *open-input-channel-key*)
               (remprop channel *open-input-channel-type-key*)
               (close stream))
@@ -21760,6 +21793,10 @@ evaluated.  See :DOC certify-book, in particular, the discussion about ``Step
 #-acl2-loop-only
 (defvar *last-sys-call-status* 0)
 
+(defun in-verify (state)
+  (declare (xargs :stobjs state))
+  (natp (f-get-global 'in-verify-flg state)))
+
 (defun sys-call (command-string args)
   (declare (xargs :guard (and (stringp command-string)
                               (string-listp args))))
@@ -21768,7 +21805,7 @@ evaluated.  See :DOC certify-book, in particular, the discussion about ``Step
   #-acl2-loop-only
   (cond
    ((or (f-get-global 'in-prove-flg *the-live-state*)
-        (f-get-global 'in-verify-flg *the-live-state*))
+        (in-verify *the-live-state*))
 
 ; We use (er hard ...) rather than (er hard! ...) to avoid a distracting error
 ; when reasoning about calls of sys-call on concrete data during a proof.  We
@@ -22878,13 +22915,15 @@ evaluated.  See :DOC certify-book, in particular, the discussion about ``Step
 ;   defabsstobj-fn1 ; called by defabsstobj-missing-events; seems safe
     maybe-add-command-landmark
     ubt-ubu-fn1
-    install-event-defuns ; calls install-event
-    defthm-fn1 ; calls install-event
-    defuns-fn0 ; calls defuns-fn1
-    ld-read-eval-print ; calls maybe-add-command-landmark
-    ld-loop ; calls ld-read-eval-print
-    ld-fn-body ; calls ld-loop
-    ld-fn0 ld-fn1 ; both call ld-fn-body
+    install-event-defuns      ; calls install-event
+    defthm-fn1                ; calls install-event
+    defuns-fn0                ; calls defuns-fn1
+    ld-read-eval-print        ; calls maybe-add-command-landmark
+    ld-read-eval-print-simple ; calls maybe-add-command-landmark
+    ld-loop                   ; calls ld-read-eval-print
+    ld-loop-simple            ; calls ld-read-eval-print-simple
+    ld-fn-body                ; calls ld-loop
+    ld-fn0 ld-fn1             ; both call ld-fn-body
 
 ; End of functions leading to calls of set-w
 
@@ -22936,8 +22975,18 @@ evaluated.  See :DOC certify-book, in particular, the discussion about ``Step
     pc-single-step-primitive
     pc-single-step
     pc-top pc-main pc-main-loop pc-main1 install-initial-state-stack
+    state-from-instructions
     assign-event-name-and-rule-classes
     save-fn
+    ev-synp
+    ev-fncall-w-tau-recog
+    ev-respecting-ens
+    trans-eval1
+    verify-guards-fn1
+    ev-rec-return-last
+    ev-fncall-meta
+    acl2-raw-eval
+    trace$-fn-general
     ))
 
 (defconst *initial-untouchable-vars*
@@ -23100,6 +23149,7 @@ evaluated.  See :DOC certify-book, in particular, the discussion about ``Step
     inside-progn-fn1
     warnings-as-errors
     pc-output pc-ss-alist
+    boot-strap-flg
     ))
 
 ; There is a variety of state global variables, 'ld-skip-proofsp among them,
@@ -27800,12 +27850,12 @@ Lisp definition."
                              end1p end2p)
   (declare (xargs :guard t)
            (ignore from-end))
-  (and (cond ((not (member-eq test '(equal char-equal)))
+  (and (cond ((not (member-eq test '(eql equal char-equal)))
               (er hard? 'search
-                  "For the macro ~x0, only the :test values ~x1 and ~x2 are ~
-                   supported; ~x3 is not.  If you need other tests supported, ~
-                   please contact the ACL2 implementors."
-                  'search 'equal 'char-equal test))
+                  "For the macro ~x0, only the :test values ~x1, ~x2, and ~x3 ~
+                   are supported; ~x4 is not.  If you need other tests ~
+                   supported, please contact the ACL2 implementors."
+                  'search 'eql 'equal 'char-equal test))
              ((and (stringp seq1)
                    (stringp seq2))
               t)
@@ -27817,7 +27867,15 @@ Lisp definition."
                   'search 'char-equal))
              ((and (true-listp seq1)
                    (true-listp seq2))
-              t)
+
+; Search-fn compares members of the two lists using equal, regardless of test.
+; But in raw Lisp, search is the Common Lisp function, which compares them
+; using eql when test is eql, which is the default :test (as in Common Lisp).
+; So in that case we insist that eql and equal agree on those comparisons.
+
+              (or (not (eq test 'eql))
+                  (eqlable-listp seq1)
+                  (eqlable-listp seq2)))
              (t
               (er hard? 'search
                   "The first two arguments of ~x0 must both evaluate to true ~
@@ -28031,9 +28089,13 @@ Lisp definition."
 #+acl2-loop-only
 (defmacro search (seq1 seq2
                        &key
-                       from-end (test ''equal)
+                       from-end (test ''eql)
                        (start1 '0) (start2 '0)
                        (end1 'nil end1p) (end2 'nil end2p))
+
+; The default :test is eql, as for the Common Lisp function search, which is
+; what a call of search invokes in raw Lisp.  See search-fn-guard.
+
   `(search-fn ,seq1 ,seq2 ,from-end ,test ,start1 ,start2 ,end1 ,end2
               ,end1p ,end2p))
 
@@ -28076,8 +28138,15 @@ Lisp definition."
                    (true-listp (nthcdr n x)))))
 
  (defun count-fn (item sequence start end)
+
+; In raw Lisp, count is the Common Lisp function, which compares item to
+; members of sequence using eql, while count-listp uses equal.  So when
+; sequence is a list, the guard below (in analogy to the guard of member)
+; ensures that eql and equal agree on those comparisons.
+
    (declare (xargs :guard (and (if (true-listp sequence)
-                                   t
+                                   (or (eqlablep item)
+                                       (eqlable-listp sequence))
                                  (stringp sequence))
                                (natp start)
                                (or (null end)
@@ -28597,6 +28666,12 @@ Lisp definition."
   (declare (ignore file))
   #-acl2-loop-only
   (when (live-state-p state)
+    (when *wormholep*
+
+; Deleting a file in a wormhole would be a change to the file system that is
+; not undone when leaving the wormhole.
+
+      (wormhole-er 'delete-file$ (list file)))
     (return-from
      delete-file$
      (mv (our-ignore-errors

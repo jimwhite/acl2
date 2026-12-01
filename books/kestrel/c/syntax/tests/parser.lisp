@@ -327,6 +327,24 @@
 
 (test-parse
  parse-expression
+ "__builtin_bit_cast(unsigned int, x)"
+ :dialect (c::make-dialect :std (c::standard-c17) :clang t)
+ :cond (expr-case ast :bit-cast))
+
+(test-parse
+ parse-expression
+ "__builtin_bit_cast(int, a, b)"
+ :dialect (c::make-dialect :std (c::standard-c17) :clang t)
+ :cond (and (expr-case ast :bit-cast)
+            (expr-case (expr-bit-cast->arg ast) :comma)))
+
+(test-parse-fail
+ parse-expression
+ "__builtin_bit_cast(unsigned int, x)"
+ :dialect (c::make-dialect :std (c::standard-c17) :gcc t))
+
+(test-parse
+ parse-expression
  "({x = 0;})(x)"
  :dialect (c::make-dialect :std (c::standard-c17) :gcc t)
  :cond (expr-case ast :funcall))
@@ -873,7 +891,7 @@
  parse-type-name
  "_Bool"
  :cond (and (equal (tyname->specquals ast)
-                   (list (spec/qual-typespec (type-spec-bool))))
+                   (list (spec/qual-typespec (type-spec-bool t))))
             (equal (tyname->declor? ast)
                    nil)))
 
@@ -893,7 +911,75 @@
  "bool"
  :dialect (c::make-dialect :std (c::standard-c23))
  :cond (and (equal (tyname->specquals ast)
-                   (list (spec/qual-typespec (type-spec-bool))))
+                   (list (spec/qual-typespec (type-spec-bool nil))))
+            (equal (tyname->declor? ast)
+                   nil)))
+
+(test-parse
+ parse-type-name
+ "_Bool"
+ :dialect (c::make-dialect :std (c::standard-c23))
+ :cond (and (equal (tyname->specquals ast)
+                   (list (spec/qual-typespec (type-spec-bool t))))
+            (equal (tyname->declor? ast)
+                   nil)))
+
+(test-parse
+ parse-type-name
+ "_Complex"
+ :cond (and (equal (tyname->specquals ast)
+                   (list (spec/qual-typespec
+                          (type-spec-complex (keyword-uscores-none)))))
+            (equal (tyname->declor? ast)
+                   nil)))
+
+(test-parse
+ parse-type-name
+ "__complex"
+ :cond (and (equal (tyname->specquals ast)
+                   (list (spec/qual-typespec
+                          (make-type-spec-typedef :name (ident "__complex")
+                                                  :info nil))))
+            (equal (tyname->declor? ast)
+                   nil)))
+
+(test-parse
+ parse-type-name
+ "__complex"
+ :dialect (c::make-dialect :std (c::standard-c17) :gcc t)
+ :cond (and (equal (tyname->specquals ast)
+                   (list (spec/qual-typespec
+                          (type-spec-complex (keyword-uscores-start)))))
+            (equal (tyname->declor? ast)
+                   nil)))
+
+(test-parse
+ parse-type-name
+ "__complex__"
+ :dialect (c::make-dialect :std (c::standard-c17) :gcc t)
+ :cond (and (equal (tyname->specquals ast)
+                   (list (spec/qual-typespec
+                          (type-spec-complex (keyword-uscores-both)))))
+            (equal (tyname->declor? ast)
+                   nil)))
+
+(test-parse
+ parse-type-name
+ "__complex"
+ :dialect (c::make-dialect :std (c::standard-c17) :clang t)
+ :cond (and (equal (tyname->specquals ast)
+                   (list (spec/qual-typespec
+                          (type-spec-complex (keyword-uscores-start)))))
+            (equal (tyname->declor? ast)
+                   nil)))
+
+(test-parse
+ parse-type-name
+ "__complex__"
+ :dialect (c::make-dialect :std (c::standard-c17) :clang t)
+ :cond (and (equal (tyname->specquals ast)
+                   (list (spec/qual-typespec
+                          (type-spec-complex (keyword-uscores-both)))))
             (equal (tyname->declor? ast)
                    nil)))
 
@@ -1022,6 +1108,26 @@
 
 (test-parse
  parse-declaration
+ "char * __capability p;"
+ :dialect (c::make-dialect :std (c::standard-c17) :clang t :cheri t))
+
+(test-parse
+ parse-declaration
+ "__capability char *p;"
+ :dialect (c::make-dialect :std (c::standard-c17) :clang t :cheri t))
+
+(test-parse-fail
+ parse-declaration
+ "char * __capability p;"
+ :dialect (c::make-dialect :std (c::standard-c17) :clang t)) ; no CHERI extensions
+
+(test-parse
+ parse-declaration
+ "unsigned __intcap x;"
+ :dialect (c::make-dialect :std (c::standard-c17) :clang t :cheri t))
+
+(test-parse
+ parse-declaration
  "_Alignas(16) int x;"
  :cond (and (declon-case ast :declon)
             (b* ((declspec (car (declon-declon->specs ast))))
@@ -1099,6 +1205,37 @@
  :cond (and (declon-case ast :statassert)
             (b* ((statassert (declon-statassert->statassert ast)))
               (equal (statassert->uscore statassert) t))))
+
+(test-parse
+ parse-declaration
+ "_Thread_local int x;"
+ :cond (and (declon-case ast :declon)
+            (equal (car (declon-declon->specs ast))
+                   (decl-spec-stoclass (stor-spec-thread-local t)))))
+
+(test-parse
+ parse-declaration
+ "thread_local int x;"
+ :dialect (c::make-dialect :std (c::standard-c23))
+ :cond (and (declon-case ast :declon)
+            (equal (car (declon-declon->specs ast))
+                   (decl-spec-stoclass (stor-spec-thread-local nil)))))
+
+(test-parse
+ parse-declaration
+ "_Thread_local int x;"
+ :dialect (c::make-dialect :std (c::standard-c23))
+ :cond (and (declon-case ast :declon)
+            (equal (car (declon-declon->specs ast))
+                   (decl-spec-stoclass (stor-spec-thread-local t)))))
+
+(test-parse
+ parse-declaration
+ "__thread int x;"
+ :dialect (c::make-dialect :std (c::standard-c17) :gcc t)
+ :cond (and (declon-case ast :declon)
+            (equal (car (declon-declon->specs ast))
+                   (decl-spec-stoclass (stor-spec-thread)))))
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
@@ -1775,6 +1912,12 @@ error (int __status, int __errnum, const char *__format, ...)
   } secret_data;
   char secret_bot_str[20];
 };
+"
+ :dialect (c::make-dialect :std (c::standard-c17) :gcc t))
+
+(test-parse
+ parse-*-translation-item
+ "enum __attribute__((packed)) color { RED, GREEN, BLUE };
 "
  :dialect (c::make-dialect :std (c::standard-c17) :gcc t))
 

@@ -20,6 +20,7 @@
 (local (include-book "logand-b"))
 (local (include-book "bvuminus"))
 (local (include-book "bvminus"))
+(local (include-book "bvlt"))
 ;(local (include-book "rules0")) ; needed to prove getbit-0-of-bvplus
 (local (include-book "kestrel/utilities/equal-of-booleans" :dir :system))
 (local (include-book "kestrel/arithmetic-light/expt2" :dir :system))
@@ -1349,32 +1350,6 @@
 ;;          (myif x z y))
 ;;   :hints (("Goal" :in-theory (enable myif boolif))))
 
-;gen to non-nil?
-(defthmd myif-becomes-boolif-t-arg1
-  (implies (booleanp c)
-           (equal (myif a t c)
-                  (boolor a c)))
-  :hints (("Goal" :in-theory (enable boolor))))
-
-;simplify rhs?
-(defthmd myif-becomes-boolif-t-arg2
-  (implies (booleanp c)
-           (equal (myif a c t)
-                  (boolif a c t)))
-  :hints (("Goal" :in-theory (enable myif))))
-
-;simplify rhs?
-(defthmd myif-becomes-boolif-nil-arg1
-  (implies (booleanp c)
-           (equal (myif a nil c)
-                  (boolif a nil c))))
-
-(defthmd myif-becomes-boolif-nil-arg2
-  (implies (booleanp c)
-           (equal (myif a c nil)
-                  (booland a c)))
-  :hints (("Goal" :in-theory (enable booland))))
-
 (defthm myif-equal-nil-rewrite
   (equal (equal (myif test a b) nil) ;reverse the equality?
          (myif test (equal a nil)
@@ -1781,7 +1756,7 @@
                 (natp m))
            (equal (logext m (bvsx m n x))
                   (logext n x)))
-  :hints (("Goal" :in-theory (e/d (bvsx-rewrite) 
+  :hints (("Goal" :in-theory (e/d (bvsx-rewrite)
                                   (bvchop-of-logext-becomes-bvsx)))))
 
 (defthm bvcat-equal-expt-2-rewrite
@@ -1870,12 +1845,6 @@
                     (sbvlt 32 x -1))))
   :hints (("Goal" :in-theory (e/d (sbvlt ;logext getbit slice
                                    ) (anti-slice)))))
-
-;more like this? sort of need a bool-trim rule?
-(defthm booland-of-myif-arg1
-  (equal (booland (myif test a b) c)
-         (booland (boolif test a b) c))
-  :hints (("Goal" :in-theory (enable booland boolif))))
 
 (defthm plus-of-bvplus-of-minus1
   (equal (+ 1 (bvplus 32 4294967295 x))

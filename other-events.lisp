@@ -87,6 +87,9 @@
 ; we avoid this problem.
 
   nil)
+(defvar *hcomp-stobj-discriminator-restore-ht*
+; See hcomp-save-stobj-discriminator.
+  nil)
 (defvar *declaim-list* nil)
 
 (defvar *hcomp-full-book-string*)
@@ -3199,7 +3202,7 @@
 (defconst *signature-keywords*
   '(:GUARD
     #+non-standard-analysis :CLASSICALP
-    :STOBJS :DFS :FORMALS :GLOBAL-STOBJS :TRANSPARENT))
+    :STOBJS :DFS :FORMALS :GLOBAL-STOBJS :TRANSPARENT :INVARIANT-RISK))
 
 (defun duplicate-key-in-keyword-value-listp (l)
   (declare (xargs :guard (keyword-value-listp l)))
@@ -3451,6 +3454,8 @@
               (not (booleanp (cadr (assoc-keyword :CLASSICALP
                                                   kwd-value-list))))
               (not (booleanp (cadr (assoc-keyword :TRANSPARENT
+                                                  kwd-value-list))))
+              (not (booleanp (cadr (assoc-keyword :INVARIANT-RISK
                                                   kwd-value-list)))))
 
 ; If :CLASSICALP or :TRANSPARENT is not bound in kwd-value-list, then the
@@ -3460,13 +3465,15 @@
           (mv (msg "The object ~x0 is not a legal signature.  The value of ~
                     the ~x1 keyword must be Boolean; see :DOC signature."
                    x
-                   #-non-standard-analysis
-                   :TRANSPARENT
-                   #+non-standard-analysis
-                   (if (not (booleanp (cadr (assoc-keyword :CLASSICALP
-                                                           kwd-value-list))))
-                       :CLASSICALP
-                     :TRANSPARENT))
+                   (cond #+non-standard-analysis
+                         ((not (booleanp (cadr (assoc-keyword :CLASSICALP
+                                                              kwd-value-list))))
+                          :CLASSICALP)
+                         ((not (booleanp (cadr (assoc-keyword :TRANSPARENT
+                                                              kwd-value-list))))
+                          :TRANSPARENT)
+                         (t
+                          :INVARIANT-RISK)))
               nil nil nil nil nil nil))
          (t
           (let* ((formals-tail (assoc-keyword :FORMALS kwd-value-list))
@@ -3523,6 +3530,8 @@
               (not (booleanp (cadr (assoc-keyword :CLASSICALP
                                                   kwd-value-list))))
               (not (booleanp (cadr (assoc-keyword :TRANSPARENT
+                                                  kwd-value-list))))
+              (not (booleanp (cadr (assoc-keyword :INVARIANT-RISK
                                                   kwd-value-list)))))
 
 ; If :CLASSICALP or :TRANSPARENT is not bound in kwd-value-list, then the
@@ -3532,13 +3541,15 @@
           (mv (msg "The object ~x0 is not a legal signature.  The value of ~
                     the ~x1 keyword must be Boolean; see :DOC signature."
                    x
-                   #-non-standard-analysis
-                   :TRANSPARENT
-                   #+non-standard-analysis
-                   (if (not (booleanp (cadr (assoc-keyword :CLASSICALP
-                                                           kwd-value-list))))
-                       :CLASSICALP
-                     :TRANSPARENT))
+                   (cond #+non-standard-analysis
+                         ((not (booleanp (cadr (assoc-keyword :CLASSICALP
+                                                              kwd-value-list))))
+                          :CLASSICALP)
+                         ((not (booleanp (cadr (assoc-keyword :TRANSPARENT
+                                                              kwd-value-list))))
+                          :TRANSPARENT)
+                         (t
+                          :INVARIANT-RISK)))
               nil nil nil nil nil nil))
          (t
           (let* ((stobjs-tail (assoc-keyword :STOBJS kwd-value-list))
@@ -6146,7 +6157,23 @@
 
               (or (member-eq (car names) exports-with-sig-ancestors)
                   (intersectp-eq exports-with-sig-ancestors
-                                 (all-fnnames (guard (car names) nil wrld)))))
+                                 (all-fnnames (guard (car names) nil wrld)))
+
+; The guard proof obligation also contains the type declarations of the
+; function when it is defined with :split-types t, as well as the guards of
+; lambda objects that occur in the special conjectures for loop$ expressions
+; (see special-conjectures).  So we check those too, for simplicity checking
+; the guards of all well-formed lambda objects in the guard and body.
+
+                  (intersectp-eq exports-with-sig-ancestors
+                                 (all-fnnames1
+                                  nil
+                                  (getpropc (car names) 'split-types-term *t*
+                                            wrld)
+                                  (all-fnnames-lst
+                                   (lambda-object-guard-lst
+                                    (collect-well-formed-lambda-objects
+                                     (car names) wrld)))))))
          (cons (car names)
                (bogus-exported-compliants
                 (cdr names) exports-with-sig-ancestors wrld)))
@@ -6207,6 +6234,21 @@
         (t
          (cons (car infectious-fns)
                (transparent-mismatch transparent (cdr infectious-fns) wrld)))))
+
+(defun put-invariant-risk-sigs (fns kwd-value-list-lst wrld)
+
+; Fns is a list of symbols in one-one correspondence with kwd-value-list-lst,
+; which is a list of keyword-value-listps for which :invariant-risk t indicates
+; that the corresponding function should be marked as having invariant-risk.
+
+  (cond ((endp fns) wrld)
+        (t (put-invariant-risk-sigs
+            (cdr fns)
+            (cdr kwd-value-list-lst)
+            (if (cadr (assoc-keyword :invariant-risk
+                                     (car kwd-value-list-lst)))
+                (putprop (car fns) 'invariant-risk (car fns) wrld)
+              wrld)))))
 
 (defun encapsulate-pass-2 (insigs kwd-value-list-lst ev-lst
                                   saved-acl2-defaults-table only-pass-p ctx
@@ -6527,7 +6569,18 @@
                               :DOC transparent-functions."
                              sig-fns transparent-mismatch)))
                       (t
-                       (let* ((wrld2
+                       (let* ((wrld2a (if transparent ; see comment above
+                                           (putprop (car sig-fns)
+                                                    'constrainedp
+                                                    (make transparent-rec
+                                                          :names nil)
+                                                    wrld)
+                                         wrld))
+                              (wrld2b (put-invariant-risk-sigs
+                                       sig-fns
+                                       kwd-value-list-lst
+                                       wrld2a))
+                              (wrld2
                                (putprop-constraints
                                 (car sig-fns)
                                 (remove1-eq (car sig-fns) constrained-fns)
@@ -6576,14 +6629,8 @@
                                                  (remove1 (car sig-fns)
                                                           constrained-fns))
                                          constrained-fns)
-                                       (if transparent ; see comment above
-                                           (putprop (car sig-fns)
-                                                    'constrainedp
-                                                    (make transparent-rec
-                                                          :names nil)
-                                                    wrld)
-                                         wrld))))
-                                  wrld)))
+                                       wrld2b)))
+                                  wrld2b)))
                               (state (set-w 'extension wrld2 state))
                               (bogus-exported-compliants
                                (bogus-exported-compliants
@@ -16099,19 +16146,83 @@
           (when (probe-file cert-file)
             (delete-file cert-file)))))
 
-(defun include-book-alist-uncertified-books (alist acc ctx wrld state)
+(defun include-book-alist-uncertified-books (alist acc pcert1-date ctx wrld
+                                                   state)
 
 ; Alist is a post-alist from a certificate file, which was constructed from the
 ; "proof" pass of certify-book, even if proofs were actually skipped in the
-; Pcertify step of provisional certification.  We use that alist to do a
-; lightweight check for uncertified books, collecting all that we find.  That
-; check is simply that for each entry in the alist, the included sub-book from
-; that entry (even if locally included) has a .cert file with a write date at
-; least as recent as that sub-book.
+; Pcertify step of provisional certification.
 
-; It is clear by induction on the tree of books that if no uncertified book is
-; found this way, then assuming that all .cert files were created by ACL2 in
-; the proper way, all books in the alist are indeed certified.
+; Through Version 8.7, we used that alist to do only a lightweight check for
+; uncertified books, collecting all that we find.  That check was simply that
+; for each entry in the alist, the included sub-book from that entry (even if
+; locally included) has a .cert file with a write date at least as recent as
+; that sub-book.  It then was presumably clear by induction on the tree of
+; books that if no uncertified book is found this way, then assuming that all
+; .cert files were created by ACL2 in the proper way, all books in the alist
+; are indeed certified.
+
+; The flaw in that argument is that sub-books might be modified and
+; recertified.  Here is an example extracted from one found by AI -- just
+; create the four .lisp files and then follow the instructions in script.lsp.
+
+;   $ cat bk.lisp
+;   (in-package "ACL2")
+;   (include-book "defs")
+;   (local (include-book "s"))
+;   (defthm bk-thm (equal (f 5) 3) :hints (("Goal" :use (:instance false-thm (x 5)))))
+;   $ cat defs.lisp
+;   (in-package "ACL2")
+;   (defun f (x) (* 2 x))
+;   $ cat s.lisp.false-thm
+;   (in-package "ACL2")
+;   (include-book "defs")
+;   (defthm false-thm (equal (f x) 3))  ; unprovable; never proved (s is only Pcertified)
+;   $ cat s.lisp.true-thm
+;   (in-package "ACL2")
+;   (include-book "defs")
+;   (defthm true-thm (equal (f 3) 6))
+;   $ cat script.lsp
+;   ;;; Set up:
+;   #|
+;   <path_to_acl2>/books/build/clean.pl
+;   rm -f s.lisp
+;   ls -1
+;   [Output:
+;     bk.lisp
+;     defs.lisp
+;     s.lisp.false-thm
+;     s.lisp.true-thm
+;     script.lsp
+;   ]
+;   cp s.lisp.false-thm s.lisp
+;   <acl2>
+;   |#
+;
+;   (certify-book "defs")
+;   :u
+;   (certify-book "s" 0 t :pcert :create)
+;   :u
+;   (certify-book "bk" 0 t :pcert :create)
+;   :u
+;   (certify-book "bk" 0 t :pcert :convert)
+;   (quit)
+;
+;   ;;; Replace s.lisp etc.:
+;   #|
+;   cp s.lisp.true-thm s.lisp
+;   rm -f s.pcert0 s.pcert1 s.fasl
+;   <acl2>
+;   |#
+;
+;   (certify-book "s")
+;   :u
+;   (certify-book "bk" 0 t :pcert :complete)
+;   :u
+;
+;   (include-book "bk")
+;   (defthm contradiction nil :rule-classes nil :hints (("Goal" :use bk-thm)))
+;   $
 
   (cond ((endp alist) (value acc))
         (t (let* ((entry0 (car alist))
@@ -16131,10 +16242,16 @@
                 (cdr alist)
                 (cond ((and book-date
                             cert-date
-                            (<= book-date cert-date))
+                            (<= book-date cert-date)
+
+; Note that we can't expect (<= cert-date pcert1-date), since both come from
+; provisional certification (creating .pcert1 files) potentially done in
+; parallel.
+
+                            (<= book-date pcert1-date))
                        acc)
                       (t (cons full-book-string acc)))
-                ctx wrld state)))))))
+                pcert1-date ctx wrld state)))))))
 
 (defun count-forms-in-channel (ch state n)
   (mv-let (eofp state)
@@ -16254,21 +16371,34 @@
     (er-let* ((post-alist
                (certificate-post-alist pcert1-file cert-file full-book-name ctx
                                        state))
+              (pcert1-date (mv-let (val state)
+                             (file-write-date$ pcert1-file state)
+                             (value val)))
               (uncertified-books
-               (include-book-alist-uncertified-books
-                (cdr post-alist) ; car is for full-book-name
-                nil              ; accumulator
-                ctx (w state) state)))
+               (if pcert1-date ; always true?
+                   (include-book-alist-uncertified-books
+                    (cdr post-alist) ; car is for full-book-name
+                    nil              ; accumulator
+                    pcert1-date
+                    ctx (w state) state)
+                 (value nil))))
       (cond
        (uncertified-books
         (er soft ctx
-            "Unable to complete the renaming of ~x0 to ~x1, because ~
-             ~#2~[~/each of ~]the following included book~#2~[~/s~] does not ~
-             have a .cert file that is at least as recent as that included ~
-             book: ~&2."
+            "Unable to complete the renaming of ~x0 to ~x1, because for ~
+             ~#2~[~/each of ~]the included book~#2~[~/s~] listed below, the ~
+             following test fails: that book and its certificate file must ~
+             both exist, and that certificate file and the above .pcert1 file ~
+             must both be at least as recent as that book.~|~%~&2"
             pcert1-file
             cert-file
             uncertified-books))
+       ((null pcert1-file) ; impossible?
+        (er soft ctx
+            "Unable to complete the renaming of ~x0 to ~x1, because the ~
+             former seems not to exist."
+            pcert1-file
+            cert-file))
        (t #-acl2-loop-only
           (let ((pcert1-file-os (pathname-unix-to-os pcert1-file state))
                 (cert-file-os (pathname-unix-to-os cert-file state)))
@@ -22543,6 +22673,8 @@
                    single-threaded object ~s0."
                   ',name))
                 (t
+                 (when *hcomp-book-ht* ; early load of compiled file
+                   (hcomp-save-stobj-discriminator ',the-live-name))
                  (setf (get ',the-live-name 'redundant-raw-lisp-discriminator)
                        (cons 'defabsstobj
                              (make defstobj-redundant-raw-lisp-discriminator-value
@@ -23771,10 +23903,11 @@
 (defun chk-defabsstobj-method (method st st$c st$ap corr-fn congruent-to
                                       missing ctx wrld state)
 
-; The input, missing, is a list of tuples (name expected-event . old-event),
-; where old-event may be nil; see chk-acceptable-defabsstobj.  We return a pair
-; (missing1 . wrld1), where missing1 extends missing as above and wrld1 extends
-; wrld as necessary for redefinition.
+; The input, missing, is generally a list of tuples (name expected-event
+; . old-event), where old-event may be nil; see chk-acceptable-defabsstobj.  We
+; return a pair (missing1 . wrld1), where missing1 extends missing as above --
+; except that missing can be :skip-missing-chk in which case missing1 is also
+; :skip-missing-chk -- and wrld1 extends wrld as necessary for redefinition.
 
   (let ((name (access absstobj-method method :name)))
     (er-let* ((wrld (er-progn
@@ -23783,8 +23916,7 @@
                                         state))))
       (cond
        ((or congruent-to
-            (member-eq (ld-skip-proofsp state)
-                       '(include-book include-book-with-locals)))
+            (eq missing :skip-missing-chk))
 
 ; We allow the :correspondence, :preserved, and :guard-thm theorems to be
 ; local.
@@ -23825,9 +23957,16 @@
 ; comments about chk-acceptable-defabsstobj1 in defabsstobj-fn1 and
 ; chk-acceptable-defabsstobj.
 
+; Missing is an accumulator, except that if its value is :skip-missing-chk then
+; nothing is accumulated: missing keeps that value on recursive calls.
+
   (cond
    ((endp fields)
-    (value (list* (reverse missing) (reverse methods) wrld)))
+    (value (list* (if (eq missing :skip-missing-chk)
+                      :skip-missing-chk
+                    (reverse missing))
+                  (reverse methods)
+                  wrld)))
    (t
     (mv-let
      (erp method)
@@ -24072,7 +24211,42 @@
                (wrld2 (chk-just-new-name (the-live-var name)
                                          nil 'stobj-live-var nil ctx wrld1
                                          state)))
-       (chk-acceptable-defabsstobj1 name st$c st$ap corr-fn
+       (let ((missing ; initial accumulator
+              (if (and (member-eq (ld-skip-proofsp state)
+                                  '(include-book include-book-with-locals))
+
+; We skip the checks for missing events when including a book and during pass 2
+; of a trivial encapsulate.  But we do not skip those checks in pass 2 of a
+; non-trivial encapsulate (unless we are including a book), since local
+; theorems proved in pass 1 about signature functions need not hold in the
+; world after pass 2.
+
+; This criterion is actually stricter than necessary.  Consider:
+
+;   (encapsulate
+;     ()
+;     (local <thm>)
+;     (encapsulate
+;       ((f ...))
+;       ...
+;       (defabsstobj ...)))
+
+; In this case, <thm> is a theorem outside both encapsulates, by
+; conservativity; so we could consider it not to be missing in the second pass
+; of the inner encapsulate.  But when we make pass 2 of the inner encapsulate
+; during pass 2 of the outer encapsulate, it would take some aggressive
+; recording to see that <thm> was formerly present before the inner
+; encapsulate.  This situation is probably rare, so we choose the simpler
+; restriction: we must check for missing events inside a non-trivial
+; encapsulate, even in pass 2.
+
+                       (or (global-val 'include-book-path wrld)
+                           (not (in-encapsulatep
+                                 (global-val 'embedded-event-lst wrld)
+                                 t))))
+                  :skip-missing-chk
+                nil)))
+         (chk-acceptable-defabsstobj1 name st$c st$ap corr-fn
 
 ; Keep the recognizer and creator first and second in our call to
 ; chk-acceptable-defabsstobj1.  See the comment about
@@ -24081,10 +24255,10 @@
 ; which is called in defabsstobj-fn1, where it consumes the methods we return
 ; here.
 
-                                    (list* recognizer creator exports)
-                                    (list* :RECOGNIZER :CREATOR nil)
-                                    protect-default congruent-to see-doc ctx
-                                    wrld2 state nil nil))))))
+                                      (list* recognizer creator exports)
+                                      (list* :RECOGNIZER :CREATOR nil)
+                                      protect-default congruent-to see-doc ctx
+                                      wrld2 state nil missing)))))))
 
 (defun defabsstobj-axiomatic-defs (methods)
   (cond
@@ -24391,6 +24565,39 @@
                        msg))
               (t (value nil)))))))
 
+(defun absstobj-method-invariant-risk (method wrld)
+
+; Method is an absstobj-method record for a primitive, fn, of an abstract
+; stobj, st, and wrld contains the 'stobjs-in property for fn.  We return fn if
+; fn updates st and its guard is not a conjunction of recognizer calls on its
+; stobj formals; otherwise we return nil.
+
+; The {CORRESPONDENCE} and {PRESERVED} theorems for fn assume its guard.  So if
+; raw Lisp code, for example for a :program mode function, calls fn on
+; arguments that violate that guard, then the live foundational stobj may no
+; longer correspond to any abstract stobj -- even if the :exec function of fn
+; has no invariant-risk, for example because it only updates fields of type t.
+; Invariant-risk for fn avoids such calls by checking the guard of fn.  (See
+; books/system/tests/absstobj-export-invariant-risk.lisp for an example showing
+; how a guard violation could be exploited to prove nil in ACL2 Version_8.7,
+; because fn was not noted as having invariant-risk.)  Setting the
+; 'invariant-risk property for fn is unnecessary if this guard holds for every
+; call of fn, because each of its conjuncts is the recognizer of a stobj formal
+; applied to that formal, which is bound to a live stobj.
+
+  (let ((fn (access absstobj-method method :NAME))
+        (posn (access absstobj-method method :STOBJS-IN-POSN)))
+    (and posn ; else method is for the creator
+         (let ((stobjs-in (stobjs-in fn wrld)))
+           (and (member-eq (nth posn stobjs-in) ; st
+                           (access absstobj-method method :STOBJS-OUT))
+                (not (subsetp-equal
+                      (flatten-ands-in-lit
+                       (access absstobj-method method :GUARD-POST))
+                      (stobj-recognizer-terms (remove-eq nil stobjs-in)
+                                              wrld)))
+                fn)))))
+
 (defun make-absstobj-tuples (methods)
 
 ; Warning: If you change this, look for places that access absstobj tuples,
@@ -24409,13 +24616,17 @@
 ; trivially derives from the invariant-risk of its :exec function, fn_E, since
 ; a call of fn in raw Lisp is just the corresponding call of fn_E.
 
+; But fn can have invariant-risk even when fn_E does not, because fn has its
+; own guard; see absstobj-method-invariant-risk.
+
   (cond ((endp methods) wrld)
         (t (let ((method (car methods)))
              (put-defabsstobj-invariant-risk
               (cdr methods)
               (let ((invariant-risk
-                     (getpropc (access absstobj-method method :EXEC)
-                               'invariant-risk nil wrld)))
+                     (or (getpropc (access absstobj-method method :EXEC)
+                                   'invariant-risk nil wrld)
+                         (absstobj-method-invariant-risk method wrld))))
                 (cond (invariant-risk
                        (putprop (access absstobj-method method :NAME)
                                 'invariant-risk invariant-risk wrld))
@@ -24857,15 +25068,24 @@
                (cond
                 (msg ; should be impossible in recursive case
                  (er soft ctx "~@0  ~@1" msg see-doc))
-                (missing-only (value missing))
+                (missing-only
+                 (value (if (eq missing :skip-missing-chk) nil missing)))
                 (t
                  (er-progn
                   (cond
                    ((or (null missing) ; including recursive case
-                        (member-eq (ld-skip-proofsp state)
-                                   '(include-book include-book-with-locals)))
+                        (eq missing :skip-missing-chk))
                     (value nil))
-                   ((ld-skip-proofsp state)
+                   ((let ((tmp (ld-skip-proofsp state)))
+                      (and tmp
+                           (not (member-eq tmp
+                                           '(include-book
+                                             include-book-with-locals)))))
+
+; The preceding case, specifically when (eq missing :skip-missing-chk), covered
+; the case that (ld-skip-proofsp state) is 'include-book or
+; 'include-book-with-locals.
+
                     (pprogn (warning$ ctx "defabsstobj"
                                       "The following events would have to be ~
                                        admitted, if not for proofs currently ~
@@ -30943,6 +31163,14 @@
                               ~x1~@2, because the two functions were ~
                               introduced in the same event.~@3"
                              g f unless-ttag see-doc))
+                        ((and (getpropc g 'invariant-risk nil wrld)
+                              (not (getpropc f 'invariant-risk nil wrld)))
+                         (er soft ctx
+                             "The function ~x0 is an illegal attachment for ~
+                              ~x1, because ~x0 has invariant-risk but ~x1 was ~
+                              not introduced with a specification of ~
+                              :INVARIANT-RISK T.  See :DOC invariant-risk."
+                             g f))
                         (t
                          (process-defattach-args1
                           (cdr args) ctx wrld state
@@ -36006,6 +36234,21 @@
                                       (,fn-limit-stable ,@fn-formals)))))))
             `(,fn ,fn-limit ,fn-limit-change ,fn-limit-stable ,def)))))))
 
+(defun partial-functions-table-event (val)
+
+; Val is a non-empty list of tuples (fn fn-limit fn-limit-change
+; fn-limit-stable def), one for each function introduced by a single defun or
+; mutual-recursion.  We return a table event that extends the value associated
+; with the first fn-limit in partial-functions-table by val.
+
+  (let ((key (cadr (car val))))
+    `(table partial-functions-table ',key
+            (put-assoc-eq-alist
+             (cdr (assoc-eq ',key
+                            (table-alist 'partial-functions-table
+                                         world)))
+             ',val))))
+
 (defun memoize-partial-supporting-events-rec (tuples flet-bindings wrld msg
                                                      defs table-tuples)
 
@@ -36017,14 +36260,7 @@
          (mv (and msg
                   (msg "~|~@0~|See :DOC memoize-partial.~|" msg))
              (reverse defs)
-             (let* ((val (reverse table-tuples))
-                    (key (cadr (car val))))
-               `(table partial-functions-table ',key
-                       (put-assoc-eq-alist
-                        (cdr (assoc-eq ',key
-                                       (table-alist 'partial-functions-table
-                                                    world)))
-                        ',val)))))
+             (partial-functions-table-event (reverse table-tuples))))
         (t (mv-let (msg1 defs1 table-tuple)
               (let ((tuple (car tuples)))
                 (memoize-partial-supporting-events-1
@@ -36138,12 +36374,48 @@
                                                   last-is-limit)))))
 )
 
+(mutual-recursion
+
+(defun ec-call-p (fns term)
+
+; If term contains a subterm (ec-call (fn ...)) for some fn in fns, return one
+; such fn.  Otherwise return nil.
+
+  (declare (xargs :guard (and (symbol-listp fns)
+                              (pseudo-termp term))
+                  :mode :logic))
+  (cond ((or (variablep term)
+             (fquotep term))
+         nil)
+        ((flambda-applicationp term)
+         (or (ec-call-p fns (lambda-body (ffn-symb term)))
+             (ec-call-listp fns (fargs term))))
+        (t (case-match term
+             (('return-last ''ec-call1-raw & (f . args))
+              (cond ((member-eq f fns)
+                     f)
+                    ((eq f 'quote)
+                     (er hard? 'ec-call-p
+                         "Unexpected return-last call, ~x0"
+                         term))
+                    (t (ec-call-listp fns args))))
+             (& (ec-call-listp fns (fargs term)))))))
+
+(defun ec-call-listp (fns terms)
+  (declare (xargs :guard (and (symbol-listp fns)
+                              (pseudo-term-listp terms))))
+  (cond ((endp terms) nil)
+        (t (or (ec-call-p fns (car terms))
+               (ec-call-listp fns (cdr terms))))))
+)
+
 (defun memoize-partial-translations-msg-bodies (tail fns-limit limit wrld)
 
-; The error cases below, except for the one about limit occurring free, will
-; probably never occur, because such checks are already made on the
-; untranslated bodies (see memoize-partial-supporting-events-1).  But we make
-; them here anyhow, for extra confidence in the completeness of our checks.
+; The error cases below, except for the one about limit occurring free and the
+; one checking ec-call, will probably never occur, because such checks are
+; already made on the untranslated bodies (see
+; memoize-partial-supporting-events-1).  But we make them here anyhow, for
+; extra confidence in the completeness of our checks.
 
   (cond
    ((endp tail) nil)
@@ -36153,18 +36425,32 @@
            (str "Unexpected form for translated body of ~x0"))
       (case-match body
         (('IF ('ZP !limit)
-              &
+              base
               (('LAMBDA (!limit . vars) body)
                ('binary-+ ''-1 !limit)
                . vars))
          (declare (ignore vars))
-         (if (free-exactly-in-last-arg-of-calls limit fns-limit body)
-             (memoize-partial-translations-msg-bodies
-              (cdr tail) fns-limit limit wrld)
+         (cond
+          ((free-exactly-in-last-arg-of-calls limit fns-limit body)
+           (let ((fn1 (or (ec-call-p fns-limit base)
+                          (ec-call-p fns-limit body))))
+             (cond
+              (fn1
+
+; See books/system/tests/memoize-partial-ec-call.lisp for why we have this
+; check.
+
+               (msg "In the attempt to apply ~x0 to ~&1, the definition of ~
+                     ~x2 has ~x3 applied to a call of ~x4.  This is illegal.  ~
+                     See :DOC memoize-partial."
+                    'memoize-partial fns-limit fn 'ec-call fn1))
+              (t (memoize-partial-translations-msg-bodies
+                  (cdr tail) fns-limit limit wrld)))))
+          (t
            (msg "The limit variable ~x0 fails to occur free exactly where ~
                  expected in the body of the definition of function ~x1 ~
                  (essentially, as the last argument of each recursive call)."
-                limit fn)))
+                limit fn))))
         (& (msg "~@0 (must be of the form (IF (ZP LIMIT) & &))."
                 (msg str fn))))))))
 
@@ -36185,7 +36471,11 @@
         (consp fns-limit))
    (let* ((fn (car fns-limit))
           (limit (car (last (formals fn wrld)))))
-     (or (memoize-partial-translations-msg-formals
+     (or (and (getpropc fn 'loop$-recursion nil wrld) ; no mutual-recursion
+; See books/system/tests/memoize-partial-loop-flet-capture.lisp.
+              (msg "~x0 was defined with xargs :loop$-recursion t."
+                   fn))
+         (memoize-partial-translations-msg-formals
           fns-limit limit fn wrld)
          (memoize-partial-translations-msg-bodies
           fns-limit fns-limit limit wrld)))))
@@ -36252,7 +36542,6 @@
                (t
                 (mv-let (msg defs table-event)
                   (memoize-partial-supporting-events new-tuples wrld)
-                  (declare (ignore table-event))
                   (or msg
                       (let ((bad-events (collect-non-redundant defs wrld)))
                         (cond
@@ -36263,6 +36552,22 @@
                                (list "" "~X*2~|~%" "~X*2~|~%" "~X*2~|~%"
                                      bad-events
                                      (cons #\2 nil))))
+                         ((not (equal (partial-functions-table-event
+                                       new-tuples)
+                                      table-event))
+
+; The last element of each tuple is the raw Lisp definition that memoize
+; installs for the first element (see cltl-def-memoize-partial).  So we insist
+; that new-tuples is the value in the table event generated by
+; memoize-partial, which takes the other elements of each tuple from
+; new-tuples.
+
+                          (msg "The last element of each tuple in the ~
+                                proposed extension of the old value must be ~
+                                the definition generated by memoize-partial, ~
+                                as in the following event.~|~%~X01"
+                               table-event
+                               nil))
                          (t (memoize-partial-translations-msg
                              fns-limit wrld))))))))))))))))
 

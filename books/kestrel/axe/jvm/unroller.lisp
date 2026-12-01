@@ -38,8 +38,11 @@
 (include-book "../prune-dag-approximately") ;brings in rewriter-basic
 (include-book "../prune-dag-precisely") ;brings in rewriter-basic
 (include-book "../dag-info")
+(include-book "kestrel/strings-light/strings-starting-with" :dir :system)
+(include-book "kestrel/terms-light/termp-simple" :dir :system)
 (local (include-book "kestrel/utilities/acl2-count" :dir :system))
 (local (include-book "kestrel/typed-lists-light/pseudo-term-listp" :dir :system))
+(local (include-book "kestrel/typed-lists-light/string-listp" :dir :system))
 
 (local (in-theory (enable symbolp-of-lookup-equal-when-param-slot-to-name-alistp)))
 
@@ -289,6 +292,7 @@
                                                    ;; fns-to-elide:
                                                    '(program-at
                                                      ;; jvm::make-frame ; todo uncomment but just elide the method-info part?
+                                                     ;; jvm::set-classes ; would this help?
                                                      )))
          ((when erp) (mv erp dag hits state))
          (hits (combine-hits hits hits-this-time))
@@ -377,7 +381,7 @@
                                      (cw ")~%"))
                            (progn$ (cw "(DAG after ~x0 steps:~%" total-steps)
                                    (print-dag-with-elided-method-info dag "") ; todo: use the indent?
-                                   (cw ")")))))))
+                                   (cw ")~%")))))))
             (repeatedly-run dag
                             (- steps-left steps-for-this-iteration)
                             step-increment rule-alists assumptions normalize-xors rules-to-monitor ; use-internal-contextsp
@@ -454,7 +458,6 @@
                       make-param-slot-to-name-alist
                       make-param-slot-to-name-alist-aux
                       jvm::all-keys-bound-to-method-infosp
-                      parameter-assumptions
                       build-run-term-for-method2
                       build-make-state-for-method
                       jvm::method-staticp
@@ -485,8 +488,21 @@
 (defund classes-to-assume-initialized-optionp (classes-to-assume-initialized)
   (declare (xargs :guard t))
   (or (eq :basic classes-to-assume-initialized)
+      (eq :system classes-to-assume-initialized)
       (eq :all classes-to-assume-initialized)
       (jvm::class-name-listp classes-to-assume-initialized)))
+
+(local
+  (defthm string-listp-when-class-name-listp
+    (implies (jvm::class-name-listp names)
+             (string-listp names))
+    :hints (("Goal" :in-theory (enable jvm::class-name-listp)))))
+
+(local
+  (defthmd class-name-listp-becomes-string-listp
+    (equal (jvm::class-name-listp names)
+           (string-listp names))
+    :hints (("Goal" :in-theory (enable jvm::class-name-listp string-listp)))))
 
 ;; This is separate to avoid causing case splits in the slow guard proof for unroll-java-code-core.
 (defund choose-classes-to-assume-initialized (classes-to-assume-initialized class-alist)
@@ -496,14 +512,18 @@
       '("java.lang.Object" "java.lang.System"  "java.lang.Math" "java.lang.Float") ; might need to expand this later
     (if (eq :all classes-to-assume-initialized)
         (strip-cars class-alist)
-      ;; must be an explicit list of class names:
-      classes-to-assume-initialized)))
+      (if (eq :system classes-to-assume-initialized)
+          (append (strings-starting-with "java.lang." (strip-cars class-alist))
+                  (strings-starting-with "java.util." (strip-cars class-alist))
+                  (strings-starting-with "java.io." (strip-cars class-alist)))
+        ;; must be an explicit list of class names:
+        classes-to-assume-initialized))))
 
 (defthm class-name-listp-of-choose-classes-to-assume-initialized
   (implies (and (classes-to-assume-initialized-optionp classes-to-assume-initialized)
                 (class-table-alistp class-alist))
            (jvm::class-name-listp (choose-classes-to-assume-initialized classes-to-assume-initialized class-alist)))
-  :hints (("Goal" :in-theory (enable choose-classes-to-assume-initialized))))
+  :hints (("Goal" :in-theory (enable choose-classes-to-assume-initialized class-name-listp-becomes-string-listp))))
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
@@ -595,6 +615,7 @@
                                 param-names ; may be :auto
                                 chunkedp ;whether to divide the execution into chunks of steps (can help use early tests as assumptions when lifting later code?)
                                 error-on-incomplete-runsp ;whether to throw a hard error (may be nil if further pruning can be done in the caller)
+                                assume-object-params-non-null
                                 class-alist
                                 state)
   (declare (xargs :guard (and (method-designator-stringp method-designator-string)
@@ -624,7 +645,9 @@
                                   (symbol-listp param-names)) ;todo: check for dups and keywords and case clashes
                               (booleanp chunkedp)
                               (booleanp error-on-incomplete-runsp)
+                              (booleanp assume-object-params-non-null)
                               (class-table-alistp class-alist) ; rename
+                              (plist-worldp-with-formals (w state))
                               )
                   :stobjs state
                   :guard-hints (("Goal" :in-theory (e/d (symbol-listp-of-unroll-java-code-rules
@@ -680,7 +703,8 @@
        (parameter-assumptions (parameter-assumptions method-info array-length-alist locals-term initial-heap-term
                                                      vars-for-array-elements
                                                      param-slot-to-name-alist
-                                                     method-designator-string))
+                                                     method-designator-string
+                                                     assume-object-params-non-null))
        (all-assumptions (append `((jvm::heapp ,initial-heap-term) ;assume the heap is well-formed
                                   (jvm::intern-tablep ,initial-intern-table-term) ;assume the intern-table is well-formed
                                   )
@@ -772,6 +796,10 @@
        ((mv erp assumption-rule-alists)
         (add-to-rule-alists extra-assumption-rules assumption-rule-alists (w state)))
        ((when erp) (mv erp nil nil nil nil state))
+       ;; todo: perhaps remove this:
+       ((when (not (term-listp-simple all-assumptions (w state))))
+        (er hard? 'unroll-java-code-core "Non-term(s) found among the assumptions, ~X01." all-assumptions nil)
+        (mv :non-term-assumption nil nil nil nil state))
        ((mv erp all-assumptions &)
         (acl2::simplify-conjunction-with-rule-alists-basic ;simplify-terms-repeatedly
           all-assumptions
@@ -787,7 +815,7 @@
           ))
        ((when erp) (mv erp nil nil nil nil state))
        (- (and (print-level-at-least-tp print)
-               (cw "(Simplified assumptions:~%~X01" all-assumptions nil)))
+               (cw "(Simplified assumptions:~%~X01)" all-assumptions nil)))
        ;; Convert the term into a dag for passing to repeatedly-run:
        ((mv erp dag-to-simulate) (make-term-into-dag-basic term-to-run-with-output-extractor nil))
        ((when erp) (mv erp nil nil nil nil state))
@@ -874,6 +902,7 @@
                              param-names
                              produce-function
                              chunkedp ;whether to divide the execution into chunks of steps (can help use early tests as assumptions when lifting later code?)
+                             assume-object-params-non-null
                              whole-form
                              state)
   (declare (xargs :guard (and (nice-output-indicatorp nice-output-indicator)
@@ -898,6 +927,7 @@
                               (or (eq :auto param-names)
                                   (symbol-listp param-names)) ;todo: check for dups and keywords and case clashes
                               (booleanp chunkedp)
+                              (booleanp assume-object-params-non-null)
                               (booleanp normalize-xors))
                   :stobjs state
                   :mode :program ; todo: because of chk-fresh-namep and fresh-namep-msg
@@ -950,6 +980,7 @@
                                param-names
                                chunkedp ;whether to divide the execution into chunks of steps (can help use early tests as assumptions when lifting later code?)
                                t ;error on incomplete runs
+                               assume-object-params-non-null
                                class-alist
                                state))
        ((when erp) (mv erp nil state))
@@ -1073,7 +1104,8 @@
                                       ;; Options to produce extra events:
                                       (produce-theorem 'nil)
                                       (produce-function 'nil)
-                                      (local 't))
+                                      (local 't)
+                                      (assume-object-params-non-null 't))
   (let* ((form `(unroll-java-code-fn ',defconst-name
                                      ',method-indicator
                                      ',output
@@ -1102,6 +1134,7 @@
                                      ',param-names
                                      ',produce-function
                                      ',chunkedp
+                                     ',assume-object-params-non-null
                                      ;; end of normal args
                                      ',whole-form
                                      state))
@@ -1148,7 +1181,9 @@
          (print-interval "How often to print (number of nodes)")
          (produce-theorem "Whether to produce a theorem about the result of the lifting (currently has to be trusted).")
          (produce-function "Whether to produce a defun in addition to a DAG, a boolean.")
-         (local "Whether to make the result of @('unroll-java-code') local to the enclosing book (or @('encapsulate')).  This prevents a large DAG from being stored in the @(tsee certificate) of the book, but it means that the result of @('unroll-java-code') is not accessible from other books.  Usually, the default value of @('t') is appropriate, because the book that calls @('unroll-java-code') is not included by other books."))
+         (local "Whether to make the result of @('unroll-java-code') local to the enclosing book (or @('encapsulate')).  This prevents a large DAG from being stored in the @(tsee certificate) of the book, but it means that the result of @('unroll-java-code') is not accessible from other books.  Usually, the default value of @('t') is appropriate, because the book that calls @('unroll-java-code') is not included by other books.")
+         (assume-object-params-non-null "Whether to assume that object parameters of the method being lifted are non-null.")
+         )
   :description ("Given a Java method, extract an equivalent term in DAG form, by symbolic execution including inlining all functions and unrolling all loops."
                 "This event creates a @(tsee defconst) whose name is given by the @('defconst-name') argument."
                 "To inspect the resulting DAG, you can simply enter its name at the prompt to print it."))

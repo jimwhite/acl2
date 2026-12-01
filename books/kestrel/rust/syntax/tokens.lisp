@@ -13,6 +13,8 @@
 (include-book "spans")
 (include-book "keywords")
 
+(include-book "std/strings/cat" :dir :system)
+
 (acl2::controlled-configuration)
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
@@ -202,18 +204,155 @@
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
+(fty::defprod float-lit
+  :short "Fixtype of float literals."
+  :long
+  (xdoc::topstring
+   (xdoc::p
+    "A float literal consists of
+     the text of its number, as written,
+     and a suffix, as written
+     (the empty string means no suffix).
+     The text has the integer digits,
+     then possibly a period, possibly followed by fraction digits,
+     then possibly an exponent, with its letter, optional sign, and digits;
+     the digits may contain @('_') separators.
+     Examples are @('\"2.\"'), @('\"0.5\"'),
+     @('\"1e10\"'), and @('\"1_000.0E-3\"').")
+   (xdoc::p
+    "As for integer literals,
+     any identifier-shaped suffix is accepted at the lexical level
+     (e.g. @('1.5px'), or @('1e2e3') with suffix @('\"e3\"')),
+     only later phases restrict suffixes
+     to the standard ones (@('f32') and @('f64')),
+     and the value of the literal is not stored:
+     it is computed by later phases from the text.
+     An integer literal with a float suffix, like @('1f32'),
+     is an integer literal token (see @(tsee int-lit))."))
+  ((text string)
+   (suffix string))
+  :pred float-litp)
+
+;;;;;;;;;;;;;;;;;;;;
+
+(defirrelevant irr-float-lit
+  :short "A float-literal witness."
+  :long
+  (xdoc::topstring
+   (xdoc::p
+    "See @(see rust::irr-edition) for
+     the purpose of these witnesses."))
+  :type float-litp
+  :body (make-float-lit :text "" :suffix ""))
+
+;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+
+(fty::defprod char-lit
+  :short "Fixtype of character and byte literals."
+  :long
+  (xdoc::topstring
+   (xdoc::p
+    "A character literal, or a byte literal (with the @('b') prefix),
+     consists of the text between the quotes, as written,
+     and a suffix, as written
+     (the empty string means no suffix).
+     Escapes are not processed:
+     as for integer literals,
+     the value of the literal is computed by later phases,
+     and keeping the text as written supports exact reprinting."))
+  ((byte bool)
+   (text string)
+   (suffix string))
+  :pred char-litp)
+
+;;;;;;;;;;;;;;;;;;;;
+
+(defirrelevant irr-char-lit
+  :short "A character-literal witness."
+  :long
+  (xdoc::topstring
+   (xdoc::p
+    "See @(see rust::irr-edition) for
+     the purpose of these witnesses."))
+  :type char-litp
+  :body (make-char-lit :byte nil :text "" :suffix ""))
+
+;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+
+(fty::deftagsum str-kind
+  :short "Fixtype of kinds of string literals."
+  :long
+  (xdoc::topstring
+   (xdoc::p
+    "Plain string literals, byte string literals (prefix @('b')),
+     and C string literals (prefix @('c'))."))
+  (:plain ())
+  (:byte ())
+  (:c ())
+  :pred str-kindp)
+
+;;;;;;;;;;;;;;;;;;;;
+
+(defirrelevant irr-str-kind
+  :short "A string-literal-kind witness."
+  :long
+  (xdoc::topstring
+   (xdoc::p
+    "See @(see rust::irr-edition) for
+     the purpose of these witnesses."))
+  :type str-kindp
+  :body (str-kind-plain))
+
+;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+
+(fty::defprod str-lit
+  :short "Fixtype of string literals, of all kinds, raw or not."
+  :long
+  (xdoc::topstring
+   (xdoc::p
+    "A string literal consists of its kind,
+     whether it is raw,
+     the text between the double quotes, as written,
+     and a suffix, as written
+     (the empty string means no suffix).")
+   (xdoc::p
+    "The @('raw') component is @('nil') for a non-raw literal,
+     and for a raw literal the number of @('#') delimiting it,
+     e.g. 0 for @('r\"...\"') and 2 for @('r##\"...\"##').
+     The text of a non-raw literal is as written,
+     with escapes unprocessed;
+     the text of a raw literal has no escapes."))
+  ((kind str-kind)
+   (raw acl2::maybe-natp)
+   (text string)
+   (suffix string))
+  :pred str-litp)
+
+;;;;;;;;;;;;;;;;;;;;
+
+(defirrelevant irr-str-lit
+  :short "A string-literal witness."
+  :long
+  (xdoc::topstring
+   (xdoc::p
+    "See @(see rust::irr-edition) for
+     the purpose of these witnesses."))
+  :type str-litp
+  :body (make-str-lit :kind (str-kind-plain) :raw nil :text "" :suffix ""))
+
+;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+
 (fty::deftagsum lit
   :short "Fixtype of literals."
   :long
   (xdoc::topstring
    (xdoc::p
-    "For now we only model integer literals.
-     The other kinds
-     (float, character, string, raw string,
-     byte, byte string, raw byte string,
-     C string, raw C string)
-     will be added as the lexer grows to cover them."))
+    "Integer literals, float literals, character and byte literals,
+     and string literals of all kinds."))
   (:int ((int int-lit)))
+  (:float ((float float-lit)))
+  (:char ((char char-lit)))
+  (:str ((str str-lit)))
   :pred litp)
 
 ;;;;;;;;;;;;;;;;;;;;
@@ -251,8 +390,19 @@
   (xdoc::topstring
    (xdoc::p
     "An identifier token stores its name
-     (without the @('r#') prefix if raw)
-     and whether it is raw.
+     (without the @('r#') prefix if raw),
+     whether it is raw,
+     and its spelling.
+     The name is in Unicode Normalization Form C (NFC):
+     two identifiers are the same identifier
+     when their names are equal.
+     The spelling is the identifier as it is written in the source text
+     (also without the @('r#') prefix),
+     of which the name is the NFC form;
+     the two are equal for an identifier in ASCII,
+     and for most others.
+     The text of the token is made from the spelling
+     (see @(tsee token-text)).
      Weak keywords and the path segment keywords used as names
      are identifier tokens;
      strict and reserved keywords are keyword tokens
@@ -262,10 +412,13 @@
      @('crate'), @('self'), @('super'), or @('Self').")
    (xdoc::p
     "A lifetime token stores its name
-     without the leading @('\\''),
+     without the leading @('''),
      and without the @('r#') prefix if raw
-     (raw lifetimes such as @('\\'r#fn') exist since rustc 1.84);
-     the anonymous lifetime @('\\'_') has name @('\"_\"').")
+     (raw lifetimes such as @(''r#fn') were added in rustc 1.83);
+     the anonymous lifetime @(''_') has name @('\"_\"').
+     The name is as it is written:
+     rustc 1.87.0 does not normalize the names of lifetimes and labels
+     (rustc 1.100.0 does).")
    (xdoc::p
     "A punctuation token stores its text,
      expected to satisfy @(tsee punctuationp).")
@@ -275,7 +428,8 @@
      and its content text
      (between the opening and closing markers, exclusive)."))
   (:ident ((name string)
-           (raw bool)))
+           (raw bool)
+           (spelling string)))
   (:keyword ((name string)))
   (:lifetime ((name string)
               (raw bool)))
@@ -298,7 +452,7 @@
     "See @(see rust::irr-edition) for
      the purpose of these witnesses."))
   :type tokenp
-  :body (token-ident "" nil))
+  :body (token-ident "" nil ""))
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
@@ -355,7 +509,7 @@
   (xdoc::topstring
    (xdoc::p
     "A lexeme is a token or trivia:
-     whitespace, or a non-doc comment.
+     whitespace, a non-doc comment, or a shebang.
      The lexer produces lexemes;
      tokenization filters out the trivia.
      Keeping the trivia, with its text,
@@ -365,11 +519,20 @@
      A comment lexeme stores whether it is block-form
      and its content text
      (between the opening and closing markers, exclusive);
-     nested block comments are a single comment lexeme."))
+     nested block comments are a single comment lexeme.")
+   (xdoc::p
+    "A shebang lexeme stores the text after the @('#!').
+     A shebang is not a lexeme of the lexical grammar,
+     and the lexer does not produce one:
+     it starts after the shebang (see @(tsee shebang-length)).
+     There is a lexeme for it so that the lexemes of a source unit
+     cover all of its text (see @(see source-units));
+     a source unit has at most one, the first of its lexemes."))
   (:token ((token token)))
   (:whitespace ((content string)))
   (:comment ((block bool)
              (content string)))
+  (:shebang ((content string)))
   :pred lexemep)
 
 ;;;;;;;;;;;;;;;;;;;;
@@ -395,10 +558,39 @@
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
+(fty::defprod lexeme+span
+  :short "Fixtype of lexemes with spans."
+  ((lexeme lexeme)
+   (span span))
+  :pred lexeme+span-p)
+
+;;;;;;;;;;;;;;;;;;;;
+
+(defirrelevant irr-lexeme+span
+  :short "A lexeme-with-span witness."
+  :long
+  (xdoc::topstring
+   (xdoc::p
+    "See @(see rust::irr-edition) for
+     the purpose of these witnesses."))
+  :type lexeme+span-p
+  :body (make-lexeme+span :lexeme (irr-lexeme) :span (irr-span)))
+
+;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+
+(fty::deflist lexeme+span-list
+  :short "Fixtype of lists of lexemes with spans."
+  :elt-type lexeme+span
+  :true-listp t
+  :elementp-of-nil nil
+  :pred lexeme+span-listp)
+
+;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+
 ; Basic checks that the fixtypes fit together as intended.
 
-(assert-event (tokenp (token-ident "foo" nil)))
-(assert-event (tokenp (token-ident "union" nil))) ; weak keyword = identifier
+(assert-event (tokenp (token-ident "foo" nil "foo")))
+(assert-event (tokenp (token-ident "union" nil "union"))) ; weak keyword
 (assert-event (tokenp (token-keyword "fn")))
 (assert-event (tokenp (token-lifetime "a" nil)))
 (assert-event (tokenp (token-lifetime "_" nil)))
@@ -409,8 +601,141 @@
 (assert-event (tokenp (token-lit (lit-int (make-int-lit :radix (radix-hex)
                                                         :digits "7f_ff"
                                                         :suffix "u16")))))
+(assert-event (tokenp (token-lit (lit-float (make-float-lit :text "1_000.0E-3"
+                                                            :suffix "f64")))))
 (assert-event (tokenp (token-open-delim (delim-brace))))
 (assert-event (lexemep (lexeme-comment t " nested /* ok */ ")))
 (assert-event (token+span-listp (list (make-token+span
                                        :token (token-keyword "fn")
                                        :span (irr-span)))))
+
+;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+
+; The text of tokens and of lexemes.
+
+; For the guards of str::cat with more than two strings,
+; and of the string of the "#" characters of a raw literal.
+(local (include-book "std/typed-lists/character-listp" :dir :system))
+(local (in-theory (enable string-listp)))
+
+(define int-lit-text ((lit int-litp))
+  :returns (text stringp)
+  :short "Text of an integer literal."
+  :long
+  (xdoc::topstring
+   (xdoc::p
+    "This is the radix prefix, if any, the digits, and the suffix."))
+  (b* (((int-lit lit)))
+    (str::cat (radix-case lit.radix :dec "" :bin "0b" :oct "0o" :hex "0x")
+              lit.digits
+              lit.suffix)))
+
+;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+
+(define float-lit-text ((lit float-litp))
+  :returns (text stringp)
+  :short "Text of a float literal."
+  (b* (((float-lit lit)))
+    (str::cat lit.text lit.suffix)))
+
+;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+
+(define char-lit-text ((lit char-litp))
+  :returns (text stringp)
+  :short "Text of a character or byte literal."
+  (b* (((char-lit lit)))
+    (str::cat (if lit.byte "b'" "'") lit.text "'" lit.suffix)))
+
+;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+
+(define str-lit-text ((lit str-litp))
+  :returns (text stringp)
+  :short "Text of a string literal, of any kind, raw or not."
+  :long
+  (xdoc::topstring
+   (xdoc::p
+    "This is the prefix of the kind, if any;
+     for a raw literal, @('r') and its @('#') characters;
+     the text between double quotes;
+     for a raw literal, its @('#') characters again;
+     and the suffix."))
+  (b* (((str-lit lit))
+       (prefix (str-kind-case lit.kind :plain "" :byte "b" :c "c"))
+       ((unless lit.raw)
+        (str::cat prefix "\"" lit.text "\"" lit.suffix))
+       (hashes (acl2::implode (make-list lit.raw :initial-element #\#))))
+    (str::cat prefix "r" hashes "\"" lit.text "\"" hashes lit.suffix)))
+
+;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+
+(define lit-text ((lit litp))
+  :returns (text stringp)
+  :short "Text of a literal."
+  (lit-case lit
+            :int (int-lit-text lit.int)
+            :float (float-lit-text lit.float)
+            :char (char-lit-text lit.char)
+            :str (str-lit-text lit.str)))
+
+;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+
+(define token-text ((token tokenp))
+  :returns (text stringp)
+  :short "Text of a token."
+  :long
+  (xdoc::topstring
+   (xdoc::p
+    "This is the token as it is written in a source text,
+     computed from the components of the token alone.
+     The text of an identifier is its spelling, not its name,
+     which is the spelling in Normalization Form C.
+     The text of a raw identifier starts with @('r#'),
+     and that of a lifetime with a single quote, or with @(''r#') if raw.
+     A doc comment has its markers:
+     @('///') or @('//!') for a line doc comment,
+     and for a block doc comment
+     @('/**') or @('/*!'), and @('*/') at the end.")
+   (xdoc::p
+    "Like the text in the components of tokens,
+     the result is a string that holds UTF-8.")
+   (xdoc::p
+    "The token that the tokenizer makes of a lexeme CST
+     has the text of the CST:
+     see @(tsee lexeme-text-of-abs-lexeme)."))
+  (token-case
+   token
+   :ident (if token.raw (str::cat "r#" token.spelling) token.spelling)
+   :keyword token.name
+   :lifetime (str::cat (if token.raw "'r#" "'") token.name)
+   :lit (lit-text token.lit)
+   :punct token.value
+   :open-delim (delim-case token.delim :paren "(" :bracket "[" :brace "{")
+   :close-delim (delim-case token.delim :paren ")" :bracket "]" :brace "}")
+   :doc-comment (b* ((outer (doc-style-case token.style :outer t :inner nil)))
+                  (if token.block
+                      (str::cat (if outer "/**" "/*!") token.content "*/")
+                    (str::cat (if outer "///" "//!") token.content)))))
+
+;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+
+(define lexeme-text ((lexeme lexemep))
+  :returns (text stringp)
+  :short "Text of a lexeme."
+  :long
+  (xdoc::topstring
+   (xdoc::p
+    "This is the lexeme as it is written in a source text,
+     computed from the components of the lexeme alone
+     (see @(tsee token-text) for tokens).
+     A comment has its markers:
+     @('//') for a line comment,
+     and @('/*') and @('*/') for a block comment.
+     A shebang starts with @('#!')."))
+  (lexeme-case
+   lexeme
+   :token (token-text lexeme.token)
+   :whitespace lexeme.content
+   :comment (if lexeme.block
+                (str::cat "/*" lexeme.content "*/")
+              (str::cat "//" lexeme.content))
+   :shebang (str::cat "#!" lexeme.content)))

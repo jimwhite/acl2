@@ -246,19 +246,19 @@
              (list (type-spec-unsigned)
                    (type-spec-long)
                    (type-spec-long)))
-   :bool (list (type-spec-bool))
+   :bool (list (type-spec-bool t))
    :float (if tyspecs.complex
               (list (type-spec-float)
-                    (type-spec-complex))
+                    (type-spec-complex (keyword-uscores-none)))
             (list (type-spec-float)))
    :double (if tyspecs.complex
                (list (type-spec-double)
-                     (type-spec-complex))
+                     (type-spec-complex (keyword-uscores-none)))
              (list (type-spec-double)))
    :ldouble (if tyspecs.complex
                 (list (type-spec-long)
                       (type-spec-double)
-                      (type-spec-complex))
+                      (type-spec-complex (keyword-uscores-none)))
               (list (type-spec-long)
                     (type-spec-double)))
    :struct (list (make-type-spec-struct
@@ -272,7 +272,8 @@
                                          :members nil)
                  :info nil))
    :enum (list (type-spec-enum
-                (make-enum-spec :name? (ildm-ident tyspecs.tag)
+                (make-enum-spec :attribs nil
+                                :name? (ildm-ident tyspecs.tag)
                                 :enumers nil
                                 :final-comma nil)))
    :typedef (list (make-type-spec-typedef :name (ildm-ident tyspecs.name)
@@ -713,6 +714,7 @@
                   (make-type-spec-union :spec strunispec
                                         :info nil))
          :enum (b* ((enumspec (make-enum-spec
+                               :attribs nil
                                :name? (ildm-ident declon.tag)
                                :enumers (ildm-enumer-list declon.enumerators)
                                :final-comma nil)))

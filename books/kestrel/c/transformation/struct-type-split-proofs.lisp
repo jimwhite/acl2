@@ -16,13 +16,12 @@
 (include-book "proof-generation")
 
 (include-book "../atc/symbolic-execution-rules/flexible-array-member")
+(include-book "../language/dynamic-semantics")
 (include-book "../representation/shallow-deep-relation")
+(include-book "../syntax/abstract-syntax-formal-mapping-direct")
+(include-book "../syntax/types-formal-subset-and-mapping")
 
-(include-book "kestrel/c/language/dynamic-semantics" :dir :system)
-(include-book "kestrel/c/syntax/abstract-syntax-formal-mapping-direct" :dir :system)
-(include-book "kestrel/c/syntax/types-formal-subset-and-mapping" :dir :system)
 (include-book "kestrel/utilities/messages" :dir :system)
-
 (include-book "std/basic/symbol-lfix" :dir :system)
 
 (local (include-book "std/lists/top" :dir :system))
@@ -89,22 +88,232 @@
      except @('_Bool'), plain @('char'), and enumerated types
      (which are currently not supported in our formal semantics).
      The function definitions must have bodies consisting of
-     single return statements with expressions.
+     single return statements with certain expressions.
      We also allow line comments in the code, which are just skipped.")
    (xdoc::p
-    "Theorems are generated from (1) and (2) above;
-     we are working on generating theorems from (3) above,
-     and also on enforcing the requirements for (3) described above.
-     From (1) and (2) we also generate definitions,
-     particularly the notion of equivalence between computation states;
-     this is currently specific to the code,
-     but we plan to generalize it into a reusable predicate
-     that is parameterized over the struct type specifics.
-     The checks that we perform on the code w.r.t. (1) and (2)
-     ensure that the computation state equivalence predicate
-     correctly characterizes the computation states for the code."))
+    "For each function definition in (3) above,
+     we generate a theorem saying that,
+     given the same inputs, the old and new functions return the same outputs,
+     under conditions including the fact that
+     old and new computation states are equivalent
+     in the precise sense of a predicate that is generated
+     from the struct type and variables declared in (1) and (2) above."))
   :order-subtopics t
   :default-parent t)
+
+;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+
+(define c::struct-valuep ((val c::valuep)
+                          (tag c::identp)
+                          (members c::member-type-listp)
+                          (flexiblep booleanp))
+  :returns (yes/no booleanp)
+  :short "Check if a value is a structure value
+          with given tag, members, and flexible array member flag."
+  :long
+  (xdoc::topstring
+   (xdoc::p
+    "We put this in the @('C') package
+     because it pertains to the language formalization,
+     and is more general than C-to-C transformations.")
+   (xdoc::p
+    "The given members are specified by their names and associated types."))
+  (and (c::value-case val :struct)
+       (equal (c::value-struct->tag val)
+              (c::ident-fix tag))
+       (equal (c::member-types-of-member-values (c::value-struct->members val))
+              (c::member-type-list-fix members))
+       (equal (c::value-struct->flexiblep val)
+              (acl2::bool-fix flexiblep)))
+
+  ///
+
+  (defruled c::value-kind-when-struct-valuep
+    (implies (c::struct-valuep val tag members flexiblep)
+             (equal (c::value-kind val) :struct)))
+
+  (defruled c::value-struct-read-when-struct-valuep
+    (implies (c::struct-valuep val tag members flexiblep)
+             (b* ((type (c::member-type-lookup name members))
+                  (memval (c::value-struct-read name val)))
+               (implies (c::typep type)
+                        (and (c::valuep memval)
+                             (equal (c::type-of-value memval)
+                                    type)))))
+    :enable c::value-struct-read
+    :use (:instance c::value-struct-read-aux-when-member-type-lookup
+                    (c::memtypes (c::member-type-list-fix members))
+                    (c::memvals (c::value-struct->members val))
+                    (c::name name)))
+
+  (defruled c::member-value-list->name-list-when-struct-valuep
+    (implies (c::struct-valuep val tag members flexiblep)
+             (equal (c::member-value-list->name-list
+                     (c::value-struct->members val))
+                    (c::member-type-list->name-list members)))
+    :use (:instance
+          c::member-type-list->name-list-of-member-types-of-member-values
+          (c::x (c::value-struct->members val)))))
+
+;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+
+(define c::struct-value-splitp ((old-val c::valuep)
+                                (newl-val c::valuep)
+                                (newr-val c::valuep)
+                                (old-tag c::identp)
+                                (newl-tag c::identp)
+                                (newr-tag c::identp)
+                                (old-members c::member-type-listp)
+                                (newl-members c::member-type-listp)
+                                (newr-members c::member-type-listp))
+  :returns (yes/no booleanp)
+  :short "Check if a struct value is split into two."
+  :long
+  (xdoc::topstring
+   (xdoc::p
+    "We put this in the @('C') package
+     because it pertains to the language formalization
+     and is more general than C-to-C transformations.")
+   (xdoc::p
+    "We check whether the value @('old-val')
+     is split into the new values @('newl-val') and @('newr-val'),
+     where the @('l') and @('r') after @('new') stand for `left' and `right'.
+     By `split' we mean that the members (names and values) of @('old-val')
+     have been divided between @('newl-val') and @('newr-val'),
+     which have no extra members other than the ones from @('old-val').
+     We also check that each value has the given tag
+     and the given members with associated types,
+     and that it has no flexible array member."))
+  (and (c::struct-valuep old-val old-tag old-members nil)
+       (c::struct-valuep newl-val newl-tag newl-members nil)
+       (c::struct-valuep newr-val newr-tag newr-members nil)
+       (c::struct-value-splitp-loop (c::value-struct->members old-val)
+                                    (c::value-struct->members newl-val)
+                                    (c::value-struct->members newr-val)))
+  :guard-hints
+  (("Goal" :in-theory (enable c::value-kind-when-struct-valuep)))
+  :prepwork
+  ((define c::struct-value-splitp-loop ((old-memvals c::member-value-listp)
+                                        (newl-memvals c::member-value-listp)
+                                        (newr-memvals c::member-value-listp))
+     :returns (yes/no booleanp)
+     :parents nil
+     (b* (((when (endp old-memvals))
+           (and (endp newl-memvals)
+                (endp newr-memvals)))
+          (old-memval (car old-memvals)))
+       (cond ((member-equal (c::member-value-fix old-memval)
+                            (c::member-value-list-fix newl-memvals))
+              (and (not (member-equal (c::member-value-fix old-memval)
+                                      (c::member-value-list-fix newr-memvals)))
+                   (c::struct-value-splitp-loop (cdr old-memvals)
+                                                (cdr newl-memvals)
+                                                newr-memvals)))
+             ((member-equal (c::member-value-fix old-memval)
+                            (c::member-value-list-fix newr-memvals))
+              (and (not (member-equal (c::member-value-fix old-memval)
+                                      (c::member-value-list-fix newl-memvals)))
+                   (c::struct-value-splitp-loop (cdr old-memvals)
+                                                newl-memvals
+                                                (cdr newr-memvals))))
+             (t nil)))
+     :hooks
+     ((:fix :hints (("Goal"
+                     :induct t
+                     :in-theory (enable c::member-value-list-fix)))))
+
+     ///
+
+     (defruled c::value-struct-read-aux-when-struct-value-splitp-loop
+       (implies (and (c::struct-value-splitp-loop old-memvals
+                                                  newl-memvals
+                                                  newr-memvals)
+                     (no-duplicatesp-equal
+                      (c::member-value-list->name-list old-memvals)))
+                (and (implies (member-equal
+                               (c::ident-fix name)
+                               (c::member-value-list->name-list newl-memvals))
+                              (equal
+                               (c::value-struct-read-aux name newl-memvals)
+                               (c::value-struct-read-aux name old-memvals)))
+                     (implies (member-equal
+                               (c::ident-fix name)
+                               (c::member-value-list->name-list newr-memvals))
+                              (equal
+                               (c::value-struct-read-aux name newr-memvals)
+                               (c::value-struct-read-aux name old-memvals)))))
+       :induct t
+       :enable (c::value-struct-read-aux
+                c::member-value-list->name-list
+                c::member-value-list-fix
+                c::member-value->name-in-name-list-when-member-value-in-list
+                no-duplicatesp-equal
+                member-equal
+                lemma)
+       :prep-lemmas
+       ((defruled lemma
+          (implies (and (c::struct-value-splitp-loop old-memvals
+                                                     newl-memvals
+                                                     newr-memvals)
+                        (no-duplicatesp-equal
+                         (c::member-value-list->name-list old-memvals)))
+                   (and (subsetp-equal
+                         (c::member-value-list->name-list newl-memvals)
+                         (c::member-value-list->name-list old-memvals))
+                        (subsetp-equal
+                         (c::member-value-list->name-list newr-memvals)
+                         (c::member-value-list->name-list old-memvals))))
+          :rule-classes :forward-chaining
+          :induct t
+          :enable (c::member-value-list->name-list
+                   c::member-value-list-fix
+                   c::member-value->name-in-name-list-when-member-value-in-list
+                   no-duplicatesp-equal
+                   subsetp-equal
+                   member-equal))))))
+
+  ///
+
+  (defruled c::struct-valuep-when-struct-value-splitp
+    (implies (c::struct-value-splitp old-val
+                                     newl-val
+                                     newr-val
+                                     old-tag
+                                     newl-tag
+                                     newr-tag
+                                     old-members
+                                     newl-members
+                                     newr-members)
+             (and (c::struct-valuep old-val old-tag old-members nil)
+                  (c::struct-valuep newl-val newl-tag newl-members nil)
+                  (c::struct-valuep newr-val newr-tag newr-members nil)))
+    :rule-classes :forward-chaining)
+
+  (defruled c::value-struct-read-when-struct-value-splitp
+    (implies (and (c::struct-value-splitp old-val
+                                          newl-val
+                                          newr-val
+                                          old-tag
+                                          newl-tag
+                                          newr-tag
+                                          old-members
+                                          newl-members
+                                          newr-members)
+                  (no-duplicatesp-equal
+                   (c::member-type-list->name-list old-members)))
+             (and (implies (c::member-type-lookup name newl-members)
+                           (equal (c::value-struct-read name newl-val)
+                                  (c::value-struct-read name old-val)))
+                  (implies (c::member-type-lookup name newr-members)
+                           (equal (c::value-struct-read name newr-val)
+                                  (c::value-struct-read name old-val)))))
+    :enable (c::value-struct-read
+             c::member-value-list->name-list-when-struct-valuep
+             c::member-type-lookup-iff-name-in-name-list)
+    :use (:instance c::value-struct-read-aux-when-struct-value-splitp-loop
+                    (old-memvals (c::value-struct->members old-val))
+                    (newl-memvals (c::value-struct->members newl-val))
+                    (newr-memvals (c::value-struct->members newr-val)))))
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
@@ -134,7 +343,7 @@
        ((unless (code-ensemble-annop code))
         (retmsg$ "The code ensemble ~x0 ~
                   that is the value of the constant ~x1 ~
-                  must contains validation information, ~
+                  must contain validation information, ~
                   but it does not."
                  code const)))
     (retok code))
@@ -149,7 +358,7 @@
     (implies (not erp)
              (code-ensemble-annop code)))
 
-  (std::defretd symbolp-const-when-stsp-process-const-old/new
+  (defretd symbolp-const-when-stsp-process-const-old/new
     (implies (not erp)
              (symbolp const))
     :rule-classes :forward-chaining))
@@ -183,7 +392,7 @@
                  new-tag))
        ((unless (and (string-listp right-members)
                      (no-duplicatesp-equal right-members)))
-        (retmsg$ "The ;RIGHT-MEMBERS input must be ~
+        (retmsg$ "The :RIGHT-MEMBERS input must be ~
                   a list of strings without repetitions, ~
                   but it is ~x0 instead."
                  right-members)))
@@ -211,7 +420,7 @@
     (implies (not erp)
              (code-ensemble-annop new-code)))
 
-  (std::defretd symbolp-const-old-when-stsp-process-inputs
+  (defretd symbolp-const-old-when-stsp-process-inputs
     (implies (not erp)
              (symbolp const-old))
     :rule-classes :forward-chaining
@@ -219,7 +428,7 @@
     (("Goal"
       :in-theory (enable symbolp-const-when-stsp-process-const-old/new))))
 
-  (std::defretd symbolp-const-new-when-stsp-process-inputs
+  (defretd symbolp-const-new-when-stsp-process-inputs
     (implies (not erp)
              (symbolp const-new))
     :rule-classes :forward-chaining
@@ -229,8 +438,43 @@
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
+(fty::defprod stsp-mapping
+  :short "Fixtype of mappings for STS proofs."
+  :long
+  (xdoc::topstring
+   (xdoc::p
+    "The STS transformation splits (``maps'')
+     a struct tag to two struct tags,
+     and a struct object to two struct objects.
+     This data structure captures this mapping,
+     as a tuple of the involved identifiers.
+     This will be generalized to richer mappings,
+     involving multiple objects,
+     but this is what we support for now."))
+  ((old-tag ident)
+   (newl-tag ident)
+   (newr-tag ident)
+   (old-name ident)
+   (newl-name ident)
+   (newr-name ident))
+  :pred stsp-mappingp)
+
+;;;;;;;;;;
+
+(defirrelevant irr-stsp-mapping
+  :short "An irrelevant mapping for STS proofs."
+  :type stsp-mappingp
+  :body (make-stsp-mapping :old-tag (irr-ident)
+                           :newl-tag (irr-ident)
+                           :newr-tag (irr-ident)
+                           :old-name (irr-ident)
+                           :newl-name (irr-ident)
+                           :newr-name (irr-ident)))
+
+;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+
 (fty::deftagsum stsp-stage
-  :short "Fixtypes of code scanning stages."
+  :short "Fixtype of code scanning stages."
   :long
   (xdoc::topstring
    (xdoc::p
@@ -247,7 +491,7 @@
      (where we store all the members, their types, and the left members,
      while the right members are available from the user inputs),
      then to @(':objects') when we have found the struct objects
-     (where we store the names of the old and new objects).
+     (where we store the mapping of the old and new struct tags and objects).
      See the scanning code for details.
      The member names and types must have the same length."))
   (:init ())
@@ -257,9 +501,7 @@
                   :reqfix (if (equal (len types) (len mems)) types nil))
            (lmems ident-list))
    :require (equal (len types) (len mems)))
-  (:objects ((old-name ident)
-             (newl-name ident)
-             (newr-name ident)))
+  (:objects ((mapping stsp-mapping)))
   :pred stsp-stagep)
 
 ;;;;;;;;;;
@@ -283,7 +525,7 @@
   :long
   (xdoc::topstring
    (xdoc::p
-    "The declaration must consists of a single struct type specifier
+    "The declaration must consist of a single struct type specifier
      with a tag and with members each of which consists of
      an identifier with type specifiers for an integer type
      (except for plain @('char'),
@@ -377,7 +619,7 @@
   :long
   (xdoc::topstring
    (xdoc::p
-    "The declaration must consists of
+    "The declaration must consist of
      a single struct type specifier with a tag and without members
      followed by a single identifier declarator.
      If that is the case, we return the tag and name."))
@@ -419,313 +661,94 @@
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
-(define stsp-struct-value-pred ((onlr (member-eq onlr '(old newl newr)))
-                                (tag identp)
-                                (mems ident-listp)
-                                (types type-listp))
+(define stsp-member-types ((mems ident-listp)
+                           (types type-listp))
   :guard (equal (len types) (len mems))
   :returns (mv (erp maybe-msgp)
-               (event pseudo-event-formp))
-  :short "Generate a predicate characterizing a struct value
-          with the given tag and members."
+               (cmemtypes c::member-type-listp))
+  :short "Map the names and types of the members of a struct type
+          to member types in the language formalization."
   :long
   (xdoc::topstring
    (xdoc::p
-    "This is used for the old, left new, and right new struct types:
-     one predicate for each, named @('struct-value-<onlr>p'),
-     where @('<onlr>') is passed as input to this function."))
-  (b* (((reterr) '(_))
-       (struct-value-onlrp (packn-pos (list 'struct-value- onlr 'p)
-                                      'struct-value-))
-       (value-kind-when-struct-value-onlrp
-        (packn-pos (list 'value-kind-when- struct-value-onlrp)
-                   struct-value-onlrp))
-       ((erp ctag) (ldm-ident tag) :iferr "")
-       ((erp b*-bindings) (stsp-struct-value-pred-loop mems types 0)))
-    (retok
-     `(define ,struct-value-onlrp ((sval c::valuep))
-        :returns (yes/no booleanp
-                        :hints (("Goal"
-                                 :in-theory
-                                 '(booleanp-compound-recognizer
-                                   (:t ,struct-value-onlrp)))))
-        (b* (((unless (c::value-case sval :struct)) nil)
-             ((unless (equal (c::value-struct->tag sval) ',ctag)) nil)
-             (memvals (c::value-struct->members sval))
-             ((unless (equal (len memvals) ',(len mems))) nil)
-             ,@b*-bindings
-             ((unless (not (c::value-struct->flexiblep sval))) nil))
-          t)
-        :guard-simplify :limited
-        :guard-hints
-        (("Goal"
-          :do-not '(preprocess) ; for speed
-          :in-theory '(c::member-value-listp-of-value-struct->members
-                       c::member-valuep-of-nth-when-member-value-listp
-                       c::valuep-of-member-value->value
-                       (:t c::value-struct->members)
-                       (:e nfix)
-                       (:e <))))
-        :hooks
-        ((:fix
-          :hints
-          (("Goal"
-            :do-not '(preprocess) ; for speed
-            :in-theory
-            '(,struct-value-onlrp
-              c::value-kind$inline-of-value-fix-x
-              c::value-struct->tag$inline-of-value-fix-x
-              c::value-struct->members$inline-of-value-fix-x
-              c::value-struct->flexiblep$inline-of-value-fix-x)))))
-        ///
-        (defruled ,value-kind-when-struct-value-onlrp
-          (implies (,struct-value-onlrp sval)
-                   (equal (c::value-kind sval) :struct))
-          :in-theory '(,struct-value-onlrp)))))
-
-  :prepwork
-  ((define stsp-struct-value-pred-loop ((mems ident-listp)
-                                        (types type-listp)
-                                        (index natp))
-     :guard (equal (len types) (len mems))
-     :returns (mv (erp maybe-msgp)
-                  (b*-bindings true-listp))
-     :parents nil
-     (b* (((reterr) nil)
-          ((when (endp mems)) (retok nil))
-          (memval `(nth ,(lnfix index) memvals))
-          ((erp cmem) (ldm-ident (car mems)) :iferr "")
-          (b*-bindings
-           `(((unless (equal (c::member-value->name ,memval)
-                             ',cmem))
-              nil)
-             ((unless (c::value-case (c::member-value->value ,memval)
-                                     ,(type-kind (car types))))
-              nil)))
-          ((erp more-b*-bindings)
-           (stsp-struct-value-pred-loop (cdr mems)
-                                        (cdr types)
-                                        (1+ (lnfix index)))))
-       (retok (append b*-bindings more-b*-bindings)))
-     :hooks
-     ((:fix
-       :hints (("Goal" :induct t :in-theory (enable c$::cdr-of-type-list-fix
-                                                    ident-list-fix))))))))
-
-;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
-
-(define stsp-struct-value-accs ((onlr (member-eq onlr '(old newl newr)))
-                                (mems ident-listp)
-                                (types type-listp))
-  :guard (equal (len types) (len mems))
-  :returns (mv (erp maybe-msgp)
-               (events pseudo-event-form-listp))
-  :short "Generate the accessor functions for the values of
-          the members of the struct values characterized by
-          the predicates generated by @(tsee stsp-struct-value-pred)."
-  :long
-  (xdoc::topstring
-   (xdoc::p
-    "These are accessors @('struct-value-<onlr>-><mem>'),
-     where @('<onlr>') is passed as input and refers to the struct,
-     and @('<mem>') is the name of a member."))
+    "This is used for the old, left new, and right new struct types.
+     The generated equivalence predicate on struct values
+     passes the member types returned by this function,
+     along with the tags,
+     to @(tsee c::struct-value-splitp)."))
   (b* (((reterr) nil)
        ((when (endp mems)) (retok nil))
        ((erp cmem) (ldm-ident (car mems)) :iferr "")
        ((erp ctype) (ldm-type (car types)) :iferr "")
-       (type-constructor
-        (packn-pos (list 'c::type- (c::type-kind ctype)) 'c::type-))
-       (struct-value-onlr-mem
-        (packn-pos (list 'struct-value- onlr '- (c::ident->name cmem))
-                   'struct-value-))
-       (struct-value-onlrp (packn-pos (list 'struct-value- onlr 'p)
-                                      'struct-value-))
-       (value-kind-of-struct-value-onlr-mem
-        (packn-pos (list 'value-kind-of- struct-value-onlr-mem)
-                   'struct-value-))
-       (type-of-value-of-struct-value-onlr-mem
-        (packn-pos (list 'type-of-value-of- struct-value-onlr-mem)
-                   'struct-value-))
-       (value-struct-read-mem-when-struct-value-onlrp
-        (packn-pos (list 'value-struct-read-
-                         (c::ident->name cmem)
-                         '-when-
-                         struct-value-onlrp)
-                   'struct-value-))
-       (event
-        `(define ,struct-value-onlr-mem ((sval c::valuep))
-           :guard (,struct-value-onlrp sval)
-           :returns (mval c::valuep
-                          :hints
-                          (("Goal"
-                            :in-theory '(,struct-value-onlr-mem
-                                         c::return-type-of-value-fix.new-x))))
-           (c::value-fix (c::value-struct-read ',cmem sval))
-           :guard-simplify :limited
-           :guard-hints
-           (("Goal"
-             :do-not '(preprocess) ; for speed
-             :in-theory '(,struct-value-onlrp
-                          c::value-struct-read
-                          c::valuep-of-value-struct-read-aux-when-nth
-                          eq
-                          not
-                          (:e c::identp)
-                          (:e natp)
-                          (:e <))))
-           :prepwork ((local (in-theory (enable ,struct-value-onlrp
-                                                c::value-struct-read
-                                                c::value-struct-read-aux
-                                                nth))))
-           :hooks
-           ((:fix
-             :hints
-             (("Goal"
-               :in-theory '(,struct-value-onlr-mem
-                            c::value-struct-read-of-value-fix-struct)))))
-           ///
-           (defret ,value-kind-of-struct-value-onlr-mem
-             (equal (c::value-kind mval) ,(type-kind (car types)))
-             :hyp (,struct-value-onlrp sval)
-             :hints
-             (("Goal"
-               :in-theory '(,struct-value-onlr-mem
-                            ,struct-value-onlrp
-                            c::value-struct-read
-                            c::value-kind$inline-of-value-fix-x
-                            c::value-struct-read-aux-of-nthcdr
-                            acl2::nthcdr-when-zp
-                            (:e zp)
-                            (:e natp)
-                            (:e <)
-                            (:e binary-+)
-                            (:e equal)
-                            (:e c::ident-fix))
-               :use ((:instance c::value-struct-read-aux-of-nthcdr
-                                (c::name ',cmem)
-                                (c::index 0)
-                                (c::members
-                                 (c::value-struct->members sval)))))))
-           (defret ,type-of-value-of-struct-value-onlr-mem
-             (equal (c::type-of-value mval) ',ctype)
-             :hyp (,struct-value-onlrp sval)
-             :hints
-             (("Goal"
-               :in-theory '(c::type-of-value
-                            ,value-kind-of-struct-value-onlr-mem
-                            (:e ,type-constructor)))))
-           (defruled ,value-struct-read-mem-when-struct-value-onlrp
-             (implies (,struct-value-onlrp sval)
-                      (equal (c::value-struct-read ',cmem sval)
-                             (,struct-value-onlr-mem sval)))
-             :do-not '(preprocess) ; for speed
-             :in-theory '(,struct-value-onlr-mem
-                          ,struct-value-onlrp
-                          c::value-struct-read
-                          c::valuep-of-value-struct-read-aux-when-nth
-                          (:e natp)
-                          (:e <))
-             :use ((:instance c::value-fix-when-valuep
-                              (c::x (c::value-struct-read ',cmem sval)))))))
-       ((erp events) (stsp-struct-value-accs onlr (cdr mems) (cdr types))))
-    (retok (cons event events)))
-  :hooks ((:fix :hints (("Goal"
-                         :induct t
-                         :in-theory (enable c$::cdr-of-type-list-fix
-                                            ident-list-fix))))))
+       (cmemtype (c::make-member-type :name cmem :type ctype))
+       ((erp cmemtypes) (stsp-member-types (cdr mems) (cdr types))))
+    (retok (cons cmemtype cmemtypes)))
+  :hooks
+  ((:fix
+    :hints (("Goal" :induct t
+             :in-theory (enable c$::cdr-of-type-list-fix
+                                ident-list-fix))))))
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
-(define stsp-struct-value-equiv ((mems ident-listp)
-                                 (lmems ident-listp)
-                                 (rmems ident-listp))
-  :returns (mv (erp maybe-msgp)
-               (event pseudo-event-formp))
+(define stsp-struct-value-equiv ((old-ctag c::identp)
+                                 (newl-ctag c::identp)
+                                 (newr-ctag c::identp)
+                                 (old-cmemtypes c::member-type-listp)
+                                 (newl-cmemtypes c::member-type-listp)
+                                 (newr-cmemtypes c::member-type-listp))
+  :returns (event pseudo-event-formp)
   :short "Generate the equivalence predicate on
           old, left new, and right new struct values."
   :long
   (xdoc::topstring
    (xdoc::p
-    "This says that the three values satisfy
-     the predicates that characterize them,
-     and that the accessor of each old member returns the same value as
-     the corresponding accessor of each new member."))
-  (b* (((reterr) '(_))
-       ((erp conjuncts fix-thms)
-        (stsp-struct-value-equiv-loop mems lmems rmems))
-       (event
-        `(define struct-value-equivp ((old-val c::valuep)
-                                      (newl-val c::valuep)
-                                      (newr-val c::valuep))
-           :returns (yes/no booleanp
-                            :hints
-                            (("Goal"
-                              :in-theory
-                              '(booleanp-compound-recognizer
-                                (:t struct-value-equivp)
-                                struct-value-equivp
-                                (:t struct-value-newrp)))))
-           (and (struct-value-oldp old-val)
-                (struct-value-newlp newl-val)
-                (struct-value-newrp newr-val)
-                ,@conjuncts)
-           :guard-simplify :limited
-           :guard-hints (("Goal" :in-theory nil))
-           :hooks
-           ((:fix
-             :hints
-             (("Goal"
-               :do-not '(preprocess) ; for speed
-               :in-theory '(struct-value-equivp
-                            struct-value-oldp-of-value-fix-sval
-                            struct-value-newlp-of-value-fix-sval
-                            struct-value-newrp-of-value-fix-sval
-                            ,@fix-thms))))))))
-    (retok event))
-
-  :prepwork
-  ((define stsp-struct-value-equiv-loop ((mems ident-listp)
-                                         (lmems ident-listp)
-                                         (rmems ident-listp))
-     :returns (mv (erp maybe-msgp)
-                  (conjuncts true-listp)
-                  (fix-thms symbol-listp))
-     :parents nil
-     (b* (((reterr) nil nil)
-          ((when (endp mems)) (retok nil nil))
-          (mem (car mems))
-          ((erp cmem) (ldm-ident mem) :iferr "")
-          (old-acc (packn-pos (list 'struct-value-old- (c::ident->name cmem))
-                              'struct-value-))
-          ((erp new-acc new-val)
-           (cond ((member-equal (ident-fix mem) (ident-list-fix lmems))
-                  (retok
-                   (packn-pos (list 'struct-value-newl- (c::ident->name cmem))
-                              'struct-value-)
-                   'newl-val))
-                 ((member-equal (ident-fix mem) (ident-list-fix rmems))
-                  (retok
-                   (packn-pos (list 'struct-value-newr- (c::ident->name cmem))
-                              'struct-value-)
-                   'newr-val))
-                 (t (retmsg$ "Member ~x0 is neither in ~x1 nor in ~x2."
-                             (ident-fix mem)
-                             (ident-list-fix lmems)
-                             (ident-list-fix rmems)))))
-          (conjunct `(equal (,old-acc old-val)
-                            (,new-acc ,new-val)))
-          (old-fix-thm (packn-pos (list old-acc '-of-value-fix-sval) old-acc))
-          (new-fix-thm (packn-pos (list new-acc '-of-value-fix-sval) new-acc))
-          ((erp conjuncts fix-thms)
-           (stsp-struct-value-equiv-loop (cdr mems) lmems rmems)))
-       (retok (cons conjunct conjuncts)
-              (list* old-fix-thm new-fix-thm fix-thms))))))
+    "This is a wrapper of @(tsee c::struct-value-splitp),
+     to which it passes the tags and member types
+     of the old, left new, and right new struct types."))
+  (b* ((old-ctag (c::ident-fix old-ctag))
+       (newl-ctag (c::ident-fix newl-ctag))
+       (newr-ctag (c::ident-fix newr-ctag))
+       (old-cmemtypes (c::member-type-list-fix old-cmemtypes))
+       (newl-cmemtypes (c::member-type-list-fix newl-cmemtypes))
+       (newr-cmemtypes (c::member-type-list-fix newr-cmemtypes)))
+    `(define struct-value-equivp ((old-val c::valuep)
+                                  (newl-val c::valuep)
+                                  (newr-val c::valuep))
+       :returns (yes/no booleanp
+                        :hints
+                        (("Goal"
+                          :in-theory
+                          '(booleanp-compound-recognizer
+                            (:t struct-value-equivp)
+                            struct-value-equivp
+                            c::booleanp-of-struct-value-splitp))))
+       (c::struct-value-splitp old-val
+                               newl-val
+                               newr-val
+                               ',old-ctag
+                               ',newl-ctag
+                               ',newr-ctag
+                               ',old-cmemtypes
+                               ',newl-cmemtypes
+                               ',newr-cmemtypes)
+       :guard-simplify :limited
+       :guard-hints
+       (("Goal"
+         :in-theory '((:e c::identp)
+                      (:e c::member-type-listp))))
+       :hooks
+       ((:fix
+         :hints
+         (("Goal"
+           :in-theory '(struct-value-equivp
+                        c::struct-value-splitp-of-value-fix-old-val
+                        c::struct-value-splitp-of-value-fix-newl-val
+                        c::struct-value-splitp-of-value-fix-newr-val))))))))
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
-(define stsp-static-equiv ((old-name identp)
-                           (newl-name identp)
-                           (newr-name identp))
+(define stsp-static-equiv ((mapping stsp-mappingp))
   :returns (mv (erp maybe-msgp)
                (event pseudo-event-formp))
   :short "Generate the equivalence predicate on old and new static store."
@@ -738,9 +761,10 @@
      and the values of those three objects are related by
      the equivalence predicate on struct values."))
   (b* (((reterr) '(_))
-       ((erp old-cname) (ldm-ident old-name) :iferr "")
-       ((erp newl-cname) (ldm-ident newl-name) :iferr "")
-       ((erp newr-cname) (ldm-ident newr-name) :iferr "")
+       ((stsp-mapping mapping) mapping)
+       ((erp old-cname) (ldm-ident mapping.old-name) :iferr "")
+       ((erp newl-cname) (ldm-ident mapping.newl-name) :iferr "")
+       ((erp newr-cname) (ldm-ident mapping.newr-name) :iferr "")
        (event
         `(define static-equivp ((old-static c::scopep)
                                 (new-static c::scopep))
@@ -858,12 +882,7 @@
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
-(define stsp-object-hyps ((old-name identp)
-                          (newl-name identp)
-                          (newr-name identp)
-                          (old-tag identp)
-                          (newl-tag identp)
-                          (newr-tag identp)
+(define stsp-object-hyps ((mapping stsp-mappingp)
                           (old-compst-var symbolp)
                           (new-compst-var symbolp))
   :returns (hyps true-listp "A list of terms.")
@@ -874,17 +893,18 @@
    (xdoc::p
     "The exact variables (symbols) to use for the computation states
      are passed as inputs to this function."))
-  (b* (((mv erp old-cname) (ldm-ident old-name))
+  (b* (((stsp-mapping mapping) mapping)
+       ((mv erp old-cname) (ldm-ident mapping.old-name))
        ((when erp) (raise "Internal error: ~@0" erp))
-       ((mv erp newl-cname) (ldm-ident newl-name))
+       ((mv erp newl-cname) (ldm-ident mapping.newl-name))
        ((when erp) (raise "Internal error: ~@0" erp))
-       ((mv erp newr-cname) (ldm-ident newr-name))
+       ((mv erp newr-cname) (ldm-ident mapping.newr-name))
        ((when erp) (raise "Internal error: ~@0" erp))
-       ((mv erp old-ctag) (ldm-ident old-tag))
+       ((mv erp old-ctag) (ldm-ident mapping.old-tag))
        ((when erp) (raise "Internal error: ~@0" erp))
-       ((mv erp newl-ctag) (ldm-ident newl-tag))
+       ((mv erp newl-ctag) (ldm-ident mapping.newl-tag))
        ((when erp) (raise "Internal error: ~@0" erp))
-       ((mv erp newr-ctag) (ldm-ident newr-tag))
+       ((mv erp newr-ctag) (ldm-ident mapping.newr-tag))
        ((when erp) (raise "Internal error: ~@0" erp)))
     `((c::compustate-has-static-var-with-type-p
        ',old-cname
@@ -902,12 +922,7 @@
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
-(define stsp-compustate-equiv ((old-name identp)
-                               (newl-name identp)
-                               (newr-name identp)
-                               (old-tag identp)
-                               (newl-tag identp)
-                               (newr-tag identp))
+(define stsp-compustate-equiv ((mapping stsp-mappingp))
   :returns (mv (erp maybe-msgp)
                (event pseudo-event-formp))
   :short "Generate the equivalence predicate on old and new computation state."
@@ -919,15 +934,14 @@
      the frame stacks are the same,
      and the heaps are the same."))
   (b* (((reterr) '(_))
-       ((erp old-cname) (ldm-ident old-name) :iferr "")
-       ((erp newl-cname) (ldm-ident newl-name) :iferr "")
-       ((erp newr-cname) (ldm-ident newr-name) :iferr "")
-       ((erp old-ctag) (ldm-ident old-tag) :iferr "")
-       ((erp newl-ctag) (ldm-ident newl-tag) :iferr "")
-       ((erp newr-ctag) (ldm-ident newr-tag) :iferr "")
-       (obj-hyps (stsp-object-hyps old-name newl-name newr-name
-                                   old-tag newl-tag newr-tag
-                                   'old-compst 'new-compst))
+       ((stsp-mapping mapping) mapping)
+       ((erp old-cname) (ldm-ident mapping.old-name) :iferr "")
+       ((erp newl-cname) (ldm-ident mapping.newl-name) :iferr "")
+       ((erp newr-cname) (ldm-ident mapping.newr-name) :iferr "")
+       ((erp old-ctag) (ldm-ident mapping.old-tag) :iferr "")
+       ((erp newl-ctag) (ldm-ident mapping.newl-tag) :iferr "")
+       ((erp newr-ctag) (ldm-ident mapping.newr-tag) :iferr "")
+       (obj-hyps (stsp-object-hyps mapping 'old-compst 'new-compst))
        (event
         `(define compustate-equivp ((old-compst c::compustatep)
                                     (new-compst c::compustatep))
@@ -1094,12 +1108,7 @@
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
-(define stsp-exec-expr-congruences ((old-name identp)
-                                    (newl-name identp)
-                                    (newr-name identp)
-                                    (old-tag identp)
-                                    (newl-tag identp)
-                                    (newr-tag identp))
+(define stsp-exec-expr-congruences ((mapping stsp-mappingp))
   :returns (mv (erp maybe-msgp)
                (events pseudo-event-form-listp))
   :short "Generate congruence theorems for expression execution."
@@ -1117,15 +1126,12 @@
      and along with several other artifacts we generate here.
      The current version is preliminary, as we are exploring approaches."))
   (b* (((reterr) nil)
-       ((erp old-cname) (ldm-ident old-name) :iferr "")
-       ((erp newl-cname) (ldm-ident newl-name) :iferr "")
-       ((erp newr-cname) (ldm-ident newr-name) :iferr "")
-       (obj-hyps (stsp-object-hyps old-name newl-name newr-name
-                                   old-tag newl-tag newr-tag
-                                   'old-compst 'new-compst))
-       (obj-hyps1 (stsp-object-hyps old-name newl-name newr-name
-                                    old-tag newl-tag newr-tag
-                                    'old-compst1 'new-compst1))
+       ((stsp-mapping mapping) mapping)
+       ((erp old-cname) (ldm-ident mapping.old-name) :iferr "")
+       ((erp newl-cname) (ldm-ident mapping.newl-name) :iferr "")
+       ((erp newr-cname) (ldm-ident mapping.newr-name) :iferr "")
+       (obj-hyps (stsp-object-hyps mapping 'old-compst 'new-compst))
+       (obj-hyps1 (stsp-object-hyps mapping 'old-compst1 'new-compst1))
        (events
         `((defruled expr-ident-congruence-under-compustate-equivp
             (b* ((expr (c::expr-ident var))
@@ -1193,17 +1199,31 @@
                             ,@obj-hyps1
                             old-eval
                             (equal (c::type-of-value old-val) type))))
-            :use (:instance expr-const-congruence (compst old-compst))
             :in-theory
             '(c::exec-expr
+              c::exec-const
+              c::eval-const
+              c::eval-iconst
+              c::check-iconst
+              c::type-of-value
               c::return-type-of-expr-const
               c::expr-const->get-of-expr-const
+              c::exec-const-of-const-fix-c
+              c::iconstp-of-const-int->get
+              c::iconst-fix-when-iconstp
+              c::expr-value->value-of-expr-value
+              c::value-fix-when-valuep
+              c::errorp-of-error
+              c::return-type-of-value-sint
+              c::return-type-of-value-slong
+              c::return-type-of-value-sllong
+              c::return-type-of-value-uint
+              c::return-type-of-value-ulong
+              c::return-type-of-value-ullong
               compustate-equivp-of-compustate-fix-old-compst
               compustate-equivp-of-compustate-fix-new-compst
               c::compustate-has-static-var-with-type-p-of-compustate-fix-compst
-              mv-nth
-              iff
-              (:e equal)))
+              (:t c::expr-value)))
           (defruled expr-binary-pure-strict-congruence-under-compustate-equivp
             (b* ((old (c::expr-binary op old-arg1 old-arg2))
                  (new (c::expr-binary op new-arg1 new-arg2))
@@ -1241,13 +1261,11 @@
                             (compustate-equivp old-compst new-compst)
                             ,@obj-hyps
                             (compustate-equivp old-arg1-compst new-arg1-compst)
-                            ,@(stsp-object-hyps old-name newl-name newr-name
-                                                old-tag newl-tag newr-tag
+                            ,@(stsp-object-hyps mapping
                                                 'old-arg1-compst
                                                 'new-arg1-compst)
                             (compustate-equivp old-arg2-compst new-arg2-compst)
-                            ,@(stsp-object-hyps old-name newl-name newr-name
-                                                old-tag newl-tag newr-tag
+                            ,@(stsp-object-hyps mapping
                                                 'old-arg2-compst
                                                 'new-arg2-compst)
                             (c::type-nonchar-integerp type1)
@@ -1273,11 +1291,6 @@
                                                         '(:shl :shr))
                                           (c::promote-type type1))
                                          (t (c::type-sint)))))))
-            :use (:instance expr-binary-pure-strict-congruence
-                            (compst old-compst)
-                            (new-arg1 old-arg1)
-                            (new-arg2 old-arg2)
-                            (new-fenv old-fenv))
             :expand ((c::exec-expr
                       (c::expr-binary op old-arg1 old-arg2)
                       old-compst old-fenv limit)
@@ -1295,15 +1308,33 @@
                          c::exec-binary-strict-pure-of-binop-fix-op
                          c::errorp-of-error
                          c::exec-binary-strict-pure
+                         c::eval-binary-strict-pure
                          c::apconvert-expr-value-when-not-array
                          c::type-nonchar-integerp-of-type-of-value
                          c::value-kind-not-array-when-value-integerp
                          c::not-errorp-when-expr-valuep
                          c::expr-valuep-of-expr-value-fix
                          c::expr-value->value$inline-of-expr-value-fix-x
-                         mv-nth
-                         iff
-                         (:e equal)))
+                         c::expr-value->value-of-expr-value
+                         c::type-of-value-of-value-fix-val
+                         c::type-of-value-of-add-values
+                         c::type-of-value-of-sub-values
+                         c::type-of-value-of-mul-values
+                         c::type-of-value-of-div-values
+                         c::type-of-value-of-rem-values
+                         c::type-of-value-of-shl-values
+                         c::type-of-value-of-shr-values
+                         c::type-of-value-of-lt-values
+                         c::type-of-value-of-gt-values
+                         c::type-of-value-of-le-values
+                         c::type-of-value-of-ge-values
+                         c::type-of-value-of-eq-values
+                         c::type-of-value-of-ne-values
+                         c::type-of-value-of-bitand-values
+                         c::type-of-value-of-bitxor-values
+                         c::type-of-value-of-bitior-values
+                         (:t c::expr-value)
+                         (:e member-equal)))
           (defruled stmt-return-value-congruence-under-compustate-equivp
             (b* ((old (c::stmt-return old-expr))
                  (new (c::stmt-return new-expr))
@@ -1327,8 +1358,7 @@
                             (compustate-equivp old-compst new-compst)
                             ,@obj-hyps
                             (compustate-equivp old-expr-compst new-expr-compst)
-                            ,@(stsp-object-hyps old-name newl-name newr-name
-                                                old-tag newl-tag newr-tag
+                            ,@(stsp-object-hyps mapping
                                                 'old-expr-compst
                                                 'new-expr-compst)
                             (c::type-nonchar-integerp type))
@@ -1390,8 +1420,7 @@
                             (compustate-equivp old-compst new-compst)
                             ,@obj-hyps
                             (compustate-equivp old-stmt-compst new-stmt-compst)
-                            ,@(stsp-object-hyps old-name newl-name newr-name
-                                                old-tag newl-tag newr-tag
+                            ,@(stsp-object-hyps mapping
                                                 'old-stmt-compst
                                                 'new-stmt-compst)
                             (set::in
@@ -1443,7 +1472,8 @@
               (:e set::insert)
               mv-nth
               (:e equal)))
-          (defruled block-item-list-cons-first-congruence-under-compustate-equivp
+          (defruled
+            block-item-list-cons-first-congruence-under-compustate-equivp
             (b* ((old (cons old-item old-items))
                  (new (cons new-item new-items))
                  ((mv old-item-sval old-item-compst)
@@ -1459,8 +1489,7 @@
                             (compustate-equivp old-compst new-compst)
                             ,@obj-hyps
                             (compustate-equivp old-item-compst new-item-compst)
-                            ,@(stsp-object-hyps old-name newl-name newr-name
-                                                old-tag newl-tag newr-tag
+                            ,@(stsp-object-hyps mapping
                                                 'old-item-compst
                                                 'new-item-compst)
                             (equal (c::stmt-value-kind old-item-sval) :return)
@@ -1514,14 +1543,12 @@
                             (compustate-equivp old-compst new-compst)
                             ,@obj-hyps
                             (compustate-equivp old-item-compst new-item-compst)
-                            ,@(stsp-object-hyps old-name newl-name newr-name
-                                                old-tag newl-tag newr-tag
+                            ,@(stsp-object-hyps mapping
                                                 'old-item-compst
                                                 'new-item-compst)
                             (compustate-equivp old-items-compst
                                                new-items-compst)
-                            ,@(stsp-object-hyps old-name newl-name newr-name
-                                                old-tag newl-tag newr-tag
+                            ,@(stsp-object-hyps mapping
                                                 'old-items-compst
                                                 'new-items-compst)
                             (equal (c::stmt-value-kind old-item-sval) :none)
@@ -1575,7 +1602,7 @@
                        ',cname (c::type-struct ',ctag) ,compst)
                       (equal expr (c::expr-ident ',cname))
                       (not (zp limit)))
-                 (equal (c::exec-expr expr ,compst old-fenv limit)
+                 (equal (c::exec-expr expr ,compst fenv limit)
                         (mv (c::expr-value
                              (c::read-object
                               (c::objdesign-of-var ',cname ,compst)
@@ -1597,12 +1624,7 @@
 (define stsp-exec-mem-eq ((mems ident-listp)
                           (types type-listp)
                           (lmems ident-listp)
-                          (old-name identp)
-                          (newl-name identp)
-                          (newr-name identp)
-                          (old-tag identp)
-                          (newl-tag identp)
-                          (newr-tag identp))
+                          (mapping stsp-mappingp))
   :guard (equal (len types) (len mems))
   :returns (mv (erp maybe-msgp)
                (events pseudo-event-form-listp))
@@ -1612,44 +1634,19 @@
           with the declared member type."
   (b* (((reterr) nil)
        ((when (endp mems)) (retok nil))
+       ((stsp-mapping mapping) mapping)
        (mem (car mems))
        ((erp cmem) (ldm-ident mem) :iferr "")
        ((erp ctype) (ldm-type (car types)) :iferr "")
        (thm-name (packn-pos (list 'exec-member- (c::ident->name cmem))
                             'struct-value-))
-       ((mv new newp new-name)
+       ((mv new new-name)
         (if (member-equal (ident-fix mem) (ident-list-fix lmems))
-            (mv 'newl 'newlp newl-name)
-          (mv 'newr 'newrp newr-name)))
-       ((erp old-cname) (ldm-ident old-name) :iferr "")
+            (mv 'newl mapping.newl-name)
+          (mv 'newr mapping.newr-name)))
+       ((erp old-cname) (ldm-ident mapping.old-name) :iferr "")
        ((erp new-cname) (ldm-ident new-name) :iferr "")
        (exec-new-struct (packn-pos (list 'exec- new '-struct) 'struct-value-))
-       (value-kind-when-struct-value-newp
-        (packn-pos (list 'value-kind-when-struct-value- newp) 'struct-value-))
-       (value-struct-read-mem-when-struct-value-oldp
-        (packn-pos (list 'value-struct-read-
-                         (c::ident->name cmem)
-                         '-when-struct-value-oldp)
-                   'struct-value-))
-       (value-struct-read-mem-when-struct-value-newp
-        (packn-pos (list 'value-struct-read-
-                         (c::ident->name cmem)
-                         '-when-struct-value-
-                         (if (member-equal (ident-fix mem)
-                                           (ident-list-fix lmems))
-                             'newlp
-                           'newrp))
-                   'struct-value-))
-       (old-acc (packn-pos (list 'struct-value-old- (c::ident->name cmem))
-                           'struct-value-))
-       (new-acc (packn-pos (list 'struct-value- new '- (c::ident->name cmem))
-                           'struct-value-))
-       (valuep-of-old-acc (packn-pos (list 'valuep-of- old-acc) 'struct-value-))
-       (valuep-of-new-acc (packn-pos (list 'valuep-of- new-acc) 'struct-value-))
-       (type-of-value-of-old-acc
-        (packn-pos (list 'type-of-value-of- old-acc) 'struct-value-))
-       (type-of-value-of-new-acc
-        (packn-pos (list 'type-of-value-of- new-acc) 'struct-value-))
        (event
         `(defruled ,thm-name
            (b* ((old-expr ',(c::expr-member (c::expr-ident old-cname) cmem))
@@ -1661,17 +1658,14 @@
                 (old-val (c::expr-value->value old-eval))
                 (new-val (c::expr-value->value new-eval)))
              (implies (and (compustate-equivp old-compst new-compst)
-                           ,@(stsp-object-hyps old-name newl-name newr-name
-                                               old-tag newl-tag newr-tag
-                                               'old-compst 'new-compst)
+                           ,@(stsp-object-hyps mapping 'old-compst 'new-compst)
                            (not (c::errorp old-eval)))
                       (and (not (c::errorp new-eval))
                            old-eval
                            new-eval
                            (equal old-val new-val)
                            (compustate-equivp old-compst1 new-compst1)
-                           ,@(stsp-object-hyps old-name newl-name newr-name
-                                               old-tag newl-tag newr-tag
+                           ,@(stsp-object-hyps mapping
                                                'old-compst1 'new-compst1)
                            (equal (c::type-of-value old-val) ',ctype))))
            :use (struct-value-equivp-when-compustate-equivp
@@ -1690,14 +1684,10 @@
              c::exec-member
              c::apconvert-expr-value-when-not-array
              struct-value-equivp
-             value-kind-when-struct-value-oldp
-             ,value-kind-when-struct-value-newp
-             ,value-struct-read-mem-when-struct-value-oldp
-             ,value-struct-read-mem-when-struct-value-newp
-             ,valuep-of-old-acc
-             ,valuep-of-new-acc
-             ,type-of-value-of-old-acc
-             ,type-of-value-of-new-acc
+             c::struct-valuep-when-struct-value-splitp
+             c::value-struct-read-when-struct-value-splitp
+             c::value-kind-when-struct-valuep
+             c::value-struct-read-when-struct-valuep
              c::expr-value->value-of-expr-value
              c::expr-value-fix-when-expr-valuep
              c::expr-valuep-of-expr-value
@@ -1719,6 +1709,10 @@
              (:e c::expr-kind)
              (:e c::expr-member->target)
              (:e c::expr-member->name)
+             (:e c::member-type-lookup)
+             (:e c::member-type-list->name-list)
+             (:e c::typep)
+             (:e no-duplicatesp-equal)
              (:e equal)
              (:e binary-+)
              (:e <))
@@ -1747,9 +1741,7 @@
                            (:e binary-+)
                            (:e <))))))
        ((erp events)
-        (stsp-exec-mem-eq (cdr mems) (cdr types) lmems
-                          old-name newl-name newr-name
-                          old-tag newl-tag newr-tag)))
+        (stsp-exec-mem-eq (cdr mems) (cdr types) lmems mapping)))
     (retok (cons event events)))
   :hooks ((:fix :hints (("Goal"
                          :induct t
@@ -1790,9 +1782,7 @@
      but we should also check their types.")
    (xdoc::p
     "If everything checks out, we generate
-     the three predicates that characterize the struct values,
-     the accessors of the member values in the old and new structs,
-     and the equivalence predicates over struct values.
+     the equivalence predicate over struct values.
      We also return the old member names and types,
      and the left member names."))
   (b* (((reterr) nil nil nil nil)
@@ -1814,6 +1804,7 @@
        ((unless (and (consp old-mems)
                      (consp newl-mems)
                      (consp newr-mems)
+                     (no-duplicatesp-equal old-mems)
                      (not (intersectp-equal newl-mems newr-mems))
                      (set-equiv old-mems (append newl-mems newr-mems))
                      (set-equiv (ident-list-fix rmems) newr-mems)))
@@ -1821,31 +1812,24 @@
                  (list (declon-fix old-declon)
                        (declon-fix new-declon)
                        (declon-fix new-declon2))))
-       ((erp old-pred)
-        (stsp-struct-value-pred 'old old-tag old-mems old-types))
-       ((erp newl-pred)
-        (stsp-struct-value-pred 'newl newl-tag newl-mems newl-types))
-       ((erp newr-pred)
-        (stsp-struct-value-pred 'newr newr-tag newr-mems newr-types))
-       ((erp old-accs) (stsp-struct-value-accs 'old old-mems old-types))
-       ((erp newl-accs) (stsp-struct-value-accs 'newl newl-mems newl-types))
-       ((erp newr-accs) (stsp-struct-value-accs 'newr newr-mems newr-types))
-       ((erp equiv-pred)
-        (stsp-struct-value-equiv old-mems newl-mems newr-mems)))
-    (retok (append (list old-pred)
-                   (list newl-pred)
-                   (list newr-pred)
-                   old-accs
-                   newl-accs
-                   newr-accs
-                   (list equiv-pred))
+       ((erp old-ctag) (ldm-ident old-tag) :iferr "")
+       ((erp newl-ctag) (ldm-ident newl-tag) :iferr "")
+       ((erp newr-ctag) (ldm-ident newr-tag) :iferr "")
+       ((erp old-cmemtypes) (stsp-member-types old-mems old-types))
+       ((erp newl-cmemtypes) (stsp-member-types newl-mems newl-types))
+       ((erp newr-cmemtypes) (stsp-member-types newr-mems newr-types))
+       (equiv-pred
+        (stsp-struct-value-equiv old-ctag
+                                 newl-ctag
+                                 newr-ctag
+                                 old-cmemtypes
+                                 newl-cmemtypes
+                                 newr-cmemtypes)))
+    (retok (list equiv-pred)
            old-mems
            old-types
            newl-mems))
-  :guard-hints
-  (("Goal"
-    :in-theory (enable c$::true-listp-when-ident-listp
-                       acl2::true-listp-when-pseudo-event-form-listp-rewrite)))
+  :guard-hints (("Goal" :in-theory (enable c$::true-listp-when-ident-listp)))
 
   ///
 
@@ -1871,9 +1855,7 @@
               (declon-annop new-declon2)
               (equal (len types) (len mems)))
   :returns (mv (erp maybe-msgp)
-               (old-name identp)
-               (newl-name identp)
-               (newr-name identp)
+               (mapping stsp-mappingp)
                (events pseudo-event-form-listp))
   :short "Check, and generate events for,
           the declarations of the old and new left and right struct objects."
@@ -1890,8 +1872,8 @@
      the equivalence predicate on old and new static stores
      and the equivalence predicate on the old and new computation states.")
    (xdoc::p
-    "We also return the names of the struct objects."))
-  (b* (((reterr) (irr-ident) (irr-ident) (irr-ident) nil)
+    "We also return the mapping of the old and new struct tags and objects."))
+  (b* (((reterr) (irr-stsp-mapping) nil)
        ((erp old-tag old-name) (stsp-check-struct-object-declon old-declon))
        ((erp newl-tag newl-name) (stsp-check-struct-object-declon new-declon))
        ((erp newr-tag newr-name) (stsp-check-struct-object-declon new-declon2))
@@ -1904,23 +1886,20 @@
        ((unless (equal newr-tag (ident-fix tag2)))
         (retmsg$ "Unsupported proof generation for ~x0."
                  (declon-fix new-declon2)))
-       ((erp static-equiv-pred)
-        (stsp-static-equiv old-name newl-name newr-name))
-       ((erp compustate-equiv-pred)
-        (stsp-compustate-equiv old-name newl-name newr-name
-                               old-tag newl-tag newr-tag))
-       ((erp exec-congs)
-        (stsp-exec-expr-congruences old-name newl-name newr-name
-                                    old-tag newl-tag newr-tag))
+       (mapping (make-stsp-mapping :old-tag old-tag
+                                   :newl-tag newl-tag
+                                   :newr-tag newr-tag
+                                   :old-name old-name
+                                   :newl-name newl-name
+                                   :newr-name newr-name))
+       ((erp static-equiv-pred) (stsp-static-equiv mapping))
+       ((erp compustate-equiv-pred) (stsp-compustate-equiv mapping))
+       ((erp exec-congs) (stsp-exec-expr-congruences mapping))
        ((erp exec-old-struct) (stsp-exec-struct-thm 'old old-name old-tag))
        ((erp exec-newl-struct) (stsp-exec-struct-thm 'newl newl-name newl-tag))
        ((erp exec-newr-struct) (stsp-exec-struct-thm 'newr newr-name newr-tag))
-       ((erp exec-members)
-        (stsp-exec-mem-eq mems types lmems old-name newl-name newr-name
-                          old-tag newl-tag newr-tag)))
-    (retok old-name
-           newl-name
-           newr-name
+       ((erp exec-members) (stsp-exec-mem-eq mems types lmems mapping)))
+    (retok mapping
            (append (list static-equiv-pred
                          compustate-equiv-pred)
                    exec-congs
@@ -1967,7 +1946,7 @@
      Then we advance the stage.")
    (xdoc::p
     "If we are in the @(':types') stage,
-     the declaration in the fold code must be that of the struct object.
+     the declaration in the old code must be that of the struct object.
      We must find, in the new code, two declarations,
      for the two struct objects into which the original one is split.
      We use a separate function to handle those three declarations.
@@ -2036,10 +2015,7 @@
                     (trans-item-declon (ext-declon-declon old-declon))
                     (trans-item-fix new-item)
                     (trans-item-fix new-item2)))
-          ((erp old-name
-                newl-name
-                newr-name
-                events)
+          ((erp mapping events)
            (stsp-struct-object-declon old-declon
                                       new-declon
                                       new-declon2
@@ -2048,7 +2024,7 @@
                                       stage.mems
                                       stage.types
                                       stage.lmems)))
-       (retok (stsp-stage-objects old-name newl-name newr-name)
+       (retok (stsp-stage-objects mapping)
               (trans-item-list-fix (cdr new-items))
               events))
      :objects (retmsg$ "Unsupported proof generation for ~
@@ -2075,12 +2051,7 @@
                            (const-new symbolp)
                            (thm-index posp)
                            (hints true-listp)
-                           (old-name identp)
-                           (newl-name identp)
-                           (newr-name identp)
-                           (old-tag identp)
-                           (newl-tag identp)
-                           (newr-tag identp))
+                           (mapping stsp-mappingp))
   :guard (and (expr-unambp old)
               (expr-unambp new)
               (expr-annop old)
@@ -2132,9 +2103,7 @@
               (old-val (c::expr-value->value old-eval))
               (new-val (c::expr-value->value new-eval)))
            (implies (and (compustate-equivp old-compst new-compst)
-                         ,@(stsp-object-hyps old-name newl-name newr-name
-                                             old-tag newl-tag newr-tag
-                                             'old-compst 'new-compst)
+                         ,@(stsp-object-hyps mapping 'old-compst 'new-compst)
                          ,@vars-pre
                          (not (c::errorp old-eval)))
                     (and (not (c::errorp new-eval))
@@ -2146,9 +2115,7 @@
                                (equal old-val new-val)
                                (equal (c::type-of-value old-val) ',ctype)))
                          (compustate-equivp old-compst1 new-compst1)
-                         ,@(stsp-object-hyps old-name newl-name newr-name
-                                             old-tag newl-tag newr-tag
-                                             'old-compst1 'new-compst1)
+                         ,@(stsp-object-hyps mapping 'old-compst1 'new-compst1)
                          ,@vars-post))))
        ((mv thm-name thm-index) (gen-thm-name const-new thm-index))
        (thm-event `(defrule ,thm-name
@@ -2166,12 +2133,7 @@
                            (const-new symbolp)
                            (thm-index posp)
                            (hints true-listp)
-                           (old-name identp)
-                           (newl-name identp)
-                           (newr-name identp)
-                           (old-tag identp)
-                           (newl-tag identp)
-                           (newr-tag identp))
+                           (mapping stsp-mappingp))
   :guard (and (stmt-unambp old)
               (stmt-unambp new)
               (stmt-annop old)
@@ -2219,9 +2181,7 @@
                (c::exec-stmt new-stmt new-compst new-fenv limit)))
            (implies (and (compustate-equivp old-compst new-compst)
                          (> (c::compustate-frames-number old-compst) 0)
-                         ,@(stsp-object-hyps old-name newl-name newr-name
-                                             old-tag newl-tag newr-tag
-                                             'old-compst 'new-compst)
+                         ,@(stsp-object-hyps mapping 'old-compst 'new-compst)
                          ,@vars-pre
                          (not (c::errorp old-sval)))
                     (and (not (c::errorp new-sval))
@@ -2229,9 +2189,7 @@
                          (set::in (c::type-option-of-stmt-value old-sval)
                                   ',ctypes)
                          (compustate-equivp old-compst1 new-compst1)
-                         ,@(stsp-object-hyps old-name newl-name newr-name
-                                             old-tag newl-tag newr-tag
-                                             'old-compst1 'new-compst1)
+                         ,@(stsp-object-hyps mapping 'old-compst1 'new-compst1)
                          ,@vars-post))))
        ((mv thm-name thm-index) (gen-thm-name const-new thm-index))
        (thm-event `(defrule ,thm-name
@@ -2250,12 +2208,7 @@
                                  (const-new symbolp)
                                  (thm-index posp)
                                  (hints true-listp)
-                                 (old-name identp)
-                                 (newl-name identp)
-                                 (newr-name identp)
-                                 (old-tag identp)
-                                 (newl-tag identp)
-                                 (newr-tag identp))
+                                 (mapping stsp-mappingp))
   :guard (and (block-item-unambp old)
               (block-item-unambp new)
               (block-item-annop old)
@@ -2303,9 +2256,7 @@
                (c::exec-block-item new-item new-compst new-fenv limit)))
            (implies (and (compustate-equivp old-compst new-compst)
                          (> (c::compustate-frames-number old-compst) 0)
-                         ,@(stsp-object-hyps old-name newl-name newr-name
-                                             old-tag newl-tag newr-tag
-                                             'old-compst 'new-compst)
+                         ,@(stsp-object-hyps mapping 'old-compst 'new-compst)
                          ,@vars-pre
                          (not (c::errorp old-sval)))
                     (and (not (c::errorp new-sval))
@@ -2313,9 +2264,7 @@
                          (set::in (c::type-option-of-stmt-value old-sval)
                                   ',ctypes)
                          (compustate-equivp old-compst1 new-compst1)
-                         ,@(stsp-object-hyps old-name newl-name newr-name
-                                             old-tag newl-tag newr-tag
-                                             'old-compst1 'new-compst1)
+                         ,@(stsp-object-hyps mapping 'old-compst1 'new-compst1)
                          ,@vars-post))))
        ((mv thm-name thm-index) (gen-thm-name const-new thm-index))
        (thm-event
@@ -2334,12 +2283,7 @@
                                       (const-new symbolp)
                                       (thm-index posp)
                                       (hints true-listp)
-                                      (old-name identp)
-                                      (newl-name identp)
-                                      (newr-name identp)
-                                      (old-tag identp)
-                                      (newl-tag identp)
-                                      (newr-tag identp))
+                                      (mapping stsp-mappingp))
   :guard (and (block-item-list-unambp old)
               (block-item-list-unambp new)
               (block-item-list-annop old)
@@ -2387,9 +2331,7 @@
                (c::exec-block-item-list new-items new-compst new-fenv limit)))
            (implies (and (compustate-equivp old-compst new-compst)
                          (> (c::compustate-frames-number old-compst) 0)
-                         ,@(stsp-object-hyps old-name newl-name newr-name
-                                             old-tag newl-tag newr-tag
-                                             'old-compst 'new-compst)
+                         ,@(stsp-object-hyps mapping 'old-compst 'new-compst)
                          ,@vars-pre
                          (not (c::errorp old-sval)))
                     (and (not (c::errorp new-sval))
@@ -2397,8 +2339,7 @@
                          (set::in (c::type-option-of-stmt-value old-sval)
                                   ',ctypes)
                          (compustate-equivp old-compst1 new-compst1)
-                         ,@(stsp-object-hyps old-name newl-name newr-name
-                                             old-tag newl-tag newr-tag
+                         ,@(stsp-object-hyps mapping
                                              'old-compst1 'new-compst1)))))
        ((mv thm-name thm-index) (gen-thm-name const-new thm-index))
        (thm-event
@@ -2414,12 +2355,7 @@
 (define stsp-expr-ident ((old-ident identp)
                          (new-ident identp)
                          (info var-vinfop)
-                         (old-name identp)
-                         (newl-name identp)
-                         (newr-name identp)
-                         (old-tag identp)
-                         (newl-tag identp)
-                         (newr-tag identp)
+                         (mapping stsp-mappingp)
                          (gin ginp))
   :returns (mv (erp maybe-msgp) (gout goutp))
   :short "STS proof generation for an identifier expression (i.e. variable)."
@@ -2449,12 +2385,12 @@
      and we generate a theorem similar to @(tsee xeq-expr-ident)."))
   (b* (((reterr) (irr-gout))
        ((gin gin) gin)
+       ((stsp-mapping mapping) mapping)
        (gout-no-thm (gout-no-thm gin))
-       ((when (equal (ident-fix old-ident)
-                     (ident-fix old-name)))
+       ((when (equal (ident-fix old-ident) mapping.old-name))
         (b* (((unless (member-equal (ident-fix new-ident)
-                                    (list (ident-fix newl-name)
-                                          (ident-fix newr-name))))
+                                    (list mapping.newl-name
+                                          mapping.newr-name)))
               (retmsg$ "The identifiers ~x0 and ~x1 do not match. ~
                         This suggests that STRUCT-TYPE-SPLIT-PROOFS ~
                         was not called on ~
@@ -2493,12 +2429,7 @@
                            gin.const-new
                            gin.thm-index
                            hints
-                           old-name
-                           newl-name
-                           newr-name
-                           old-tag
-                           newl-tag
-                           newr-tag)))
+                           mapping)))
     (retok
      (make-gout :events (cons thm-event gin.events)
                 :thm-index thm-index
@@ -2513,9 +2444,7 @@
                           (name identp)
                           (info1 type-vinfop)
                           (info2 type-vinfop)
-                          (old-name identp)
-                          (newl-name identp)
-                          (newr-name identp)
+                          (mapping stsp-mappingp)
                           (gin ginp))
   :guard (and (expr-unambp arg)
               (expr-unambp arg-new)
@@ -2534,14 +2463,14 @@
   (declare (ignore arg-thm-name info1 info2))
   (b* (((reterr) (irr-gout))
        ((gin gin))
+       ((stsp-mapping mapping) mapping)
        (gout-no-thm (gout-no-thm gin))
        ((when (and (expr-case arg :ident)
-                   (equal (expr-ident->ident arg)
-                          (ident-fix old-name))))
+                   (equal (expr-ident->ident arg) mapping.old-name)))
         (b* (((unless (and (expr-case arg-new :ident)
                            (member-equal (expr-ident->ident arg-new)
-                                         (list (ident-fix newl-name)
-                                               (ident-fix newr-name)))))
+                                         (list mapping.newl-name
+                                               mapping.newr-name))))
               (retmsg$ "The expressions ~x0 and ~x1 do not match. ~
                         This suggests that STRUCT-TYPE-SPLIT-PROOFS ~
                         was not called on ~
@@ -2567,12 +2496,7 @@
                           (arg2-thm-name symbolp)
                           (info1 type-vinfop)
                           (info2 type-vinfop)
-                          (old-name identp)
-                          (newl-name identp)
-                          (newr-name identp)
-                          (old-tag identp)
-                          (newl-tag identp)
-                          (newr-tag identp)
+                          (mapping stsp-mappingp)
                           (gin ginp))
   :guard (and (expr-unambp arg1)
               (expr-unambp arg1-new)
@@ -2663,12 +2587,7 @@
                                gin.const-new
                                gin.thm-index
                                hints
-                               old-name
-                               newl-name
-                               newr-name
-                               old-tag
-                               newl-tag
-                               newr-tag)))
+                               mapping)))
         (retok
          (make-gout :events (cons thm-event gin.events)
                     :thm-index thm-index
@@ -2684,12 +2603,7 @@
 
 (define stsp-expr ((old-expr exprp)
                    (new-expr exprp)
-                   (old-name identp)
-                   (newl-name identp)
-                   (newr-name identp)
-                   (old-tag identp)
-                   (newl-tag identp)
-                   (newr-tag identp)
+                   (mapping stsp-mappingp)
                    (gin ginp))
   :guard (and (expr-unambp old-expr)
               (expr-unambp new-expr)
@@ -2711,12 +2625,7 @@
       :ident (stsp-expr-ident old-expr.ident
                               new-expr.ident
                               old-expr.info
-                              old-name
-                              newl-name
-                              newr-name
-                              old-tag
-                              newl-tag
-                              newr-tag
+                              mapping
                               gin)
       :otherwise (retmsg$ "The expressions ~x0 and ~x1 do not match. ~
                            This suggests that STRUCT-TYPE-SPLIT-PROOFS ~
@@ -2734,12 +2643,7 @@
                              old-expr.name new-expr.name))
                    ((erp gout) (stsp-expr old-expr.arg
                                           new-expr.arg
-                                          old-name
-                                          newl-name
-                                          newr-name
-                                          old-tag
-                                          newl-tag
-                                          newr-tag
+                                          mapping
                                           gin))
                    (arg-thm-name (gout->thm-name gout))
                    (gin (gin-update gin gout)))
@@ -2749,9 +2653,7 @@
                                   old-expr.name ; = new-expr.name
                                   old-expr.info
                                   new-expr.info
-                                  old-name
-                                  newl-name
-                                  newr-name
+                                  mapping
                                   gin))
       :otherwise (retmsg$ "The expressions ~x0 and ~x1 do not match. ~
                            This suggests that STRUCT-TYPE-SPLIT-PROOFS ~
@@ -2769,23 +2671,13 @@
                              old-expr.op new-expr.op))
                    ((erp gout) (stsp-expr old-expr.arg1
                                           new-expr.arg1
-                                          old-name
-                                          newl-name
-                                          newr-name
-                                          old-tag
-                                          newl-tag
-                                          newr-tag
+                                          mapping
                                           gin))
                    (arg1-thm-name (gout->thm-name gout))
                    (gin (gin-update gin gout))
                    ((erp gout) (stsp-expr old-expr.arg2
                                           new-expr.arg2
-                                          old-name
-                                          newl-name
-                                          newr-name
-                                          old-tag
-                                          newl-tag
-                                          newr-tag
+                                          mapping
                                           gin))
                    (arg2-thm-name (gout->thm-name gout))
                    (gin (gin-update gin gout)))
@@ -2798,12 +2690,7 @@
                                   arg2-thm-name
                                   old-expr.info
                                   new-expr.info
-                                  old-name
-                                  newl-name
-                                  newr-name
-                                  old-tag
-                                  newl-tag
-                                  newr-tag
+                                  mapping
                                   gin))
       :otherwise (retmsg$ "The expressions ~x0 and ~x1 do not match. ~
                            This suggests that STRUCT-TYPE-SPLIT-PROOFS ~
@@ -2820,12 +2707,7 @@
                           (expr-new exprp)
                           (expr-thm-name symbolp)
                           info
-                          (old-name identp)
-                          (newl-name identp)
-                          (newr-name identp)
-                          (old-tag identp)
-                          (newl-tag identp)
-                          (newr-tag identp)
+                          (mapping stsp-mappingp)
                           (gin ginp))
   :guard (and (expr-unambp expr)
               (expr-unambp expr-new)
@@ -2867,12 +2749,7 @@
                            gin.const-new
                            gin.thm-index
                            hints
-                           old-name
-                           newl-name
-                           newr-name
-                           old-tag
-                           newl-tag
-                           newr-tag)))
+                           mapping)))
     (retok (make-gout :events (cons thm-event gin.events)
                       :thm-index thm-index
                       :thm-name thm-name
@@ -2882,12 +2759,7 @@
 
 (define stsp-stmt ((old-stmt stmtp)
                    (new-stmt stmtp)
-                   (old-name identp)
-                   (newl-name identp)
-                   (newr-name identp)
-                   (old-tag identp)
-                   (newl-tag identp)
-                   (newr-tag identp)
+                   (mapping stsp-mappingp)
                    (gin ginp))
   :guard (and (stmt-unambp old-stmt)
               (stmt-unambp new-stmt)
@@ -2916,12 +2788,7 @@
                     (retok (gout-no-thm gin)))
                    ((erp gout) (stsp-expr old-stmt.expr?
                                           new-stmt.expr?
-                                          old-name
-                                          newl-name
-                                          newr-name
-                                          old-tag
-                                          newl-tag
-                                          newr-tag
+                                          mapping
                                           gin))
                    (expr-thm (gout->thm-name gout))
                    (gin (gin-update gin gout)))
@@ -2929,14 +2796,9 @@
                                   new-stmt.expr?
                                   expr-thm
                                   old-stmt.info
-                                  old-name
-                                  newl-name
-                                  newr-name
-                                  old-tag
-                                  newl-tag
-                                  newr-tag
+                                  mapping
                                   gin))
-      :otherwise (retmsg$ "The statments ~x0 and ~x1 do not match. ~
+      :otherwise (retmsg$ "The statements ~x0 and ~x1 do not match. ~
                            This suggests that STRUCT-TYPE-SPLIT-PROOFS ~
                            was not called on ~
                            the old and new code of STRUCT-TYPE-SPLIT."
@@ -2950,19 +2812,14 @@
                               (stmt-thm-name symbolp)
                               info
                               info-new
-                              (old-name identp)
-                              (newl-name identp)
-                              (newr-name identp)
-                              (old-tag identp)
-                              (newl-tag identp)
-                              (newr-tag identp)
+                              (mapping stsp-mappingp)
                               (gin ginp))
   :guard (and (stmt-unambp stmt)
               (stmt-unambp stmt-new)
               (stmt-annop stmt)
               (stmt-annop stmt-new))
   :returns (mv (erp maybe-msgp) (gout goutp))
-  :short "STS proof generation for a block items that is a statement."
+  :short "STS proof generation for a block item that is a statement."
   :long
   (xdoc::topstring
    (xdoc::p
@@ -3004,12 +2861,7 @@
                                  gin.const-new
                                  gin.thm-index
                                  hints
-                                 old-name
-                                 newl-name
-                                 newr-name
-                                 old-tag
-                                 newl-tag
-                                 newr-tag)))
+                                 mapping)))
     (retok (make-gout :events (cons thm-event gin.events)
                       :thm-index thm-index
                       :thm-name thm-name
@@ -3019,12 +2871,7 @@
 
 (define stsp-block-item ((old-item block-itemp)
                          (new-item block-itemp)
-                         (old-name identp)
-                         (newl-name identp)
-                         (newr-name identp)
-                         (old-tag identp)
-                         (newl-tag identp)
-                         (newr-tag identp)
+                         (mapping stsp-mappingp)
                          (gin ginp))
   :guard (and (block-item-unambp old-item)
               (block-item-unambp new-item)
@@ -3047,12 +2894,7 @@
       new-item
       :stmt (b* (((erp gout) (stsp-stmt old-item.stmt
                                         new-item.stmt
-                                        old-name
-                                        newl-name
-                                        newr-name
-                                        old-tag
-                                        newl-tag
-                                        newr-tag
+                                        mapping
                                         gin))
                  (stmt-thm-name (gout->thm-name gout))
                  (gin (gin-update gin gout)))
@@ -3061,12 +2903,7 @@
                                     stmt-thm-name
                                     old-item.info
                                     new-item.info
-                                    old-name
-                                    newl-name
-                                    newr-name
-                                    old-tag
-                                    newl-tag
-                                    newr-tag
+                                    mapping
                                     gin))
       :otherwise (retmsg$ "The block items ~x0 and ~x1 do not match. ~
                            This suggests that STRUCT-TYPE-SPLIT-PROOFS ~
@@ -3078,12 +2915,7 @@
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
-(define stsp-block-item-list-empty ((old-name identp)
-                                    (newl-name identp)
-                                    (newr-name identp)
-                                    (old-tag identp)
-                                    (newl-tag identp)
-                                    (newr-tag identp)
+(define stsp-block-item-list-empty ((mapping stsp-mappingp)
                                     (gin ginp))
   :returns (mv (erp maybe-msgp) (gout goutp))
   :short "STS proof generation for the empty list of block items."
@@ -3107,12 +2939,7 @@
                                       gin.const-new
                                       gin.thm-index
                                       hints
-                                      old-name
-                                      newl-name
-                                      newr-name
-                                      old-tag
-                                      newl-tag
-                                      newr-tag)))
+                                      mapping)))
     (retok (make-gout :events (cons thm-event gin.events)
                       :thm-index thm-index
                       :thm-name thm-name
@@ -3126,12 +2953,7 @@
                                    (items block-item-listp)
                                    (items-new block-item-listp)
                                    (items-thm-name symbolp)
-                                   (old-name identp)
-                                   (newl-name identp)
-                                   (newr-name identp)
-                                   (old-tag identp)
-                                   (newl-tag identp)
-                                   (newr-tag identp)
+                                   (mapping stsp-mappingp)
                                    (gin ginp))
   :guard (and (block-item-unambp item)
               (block-item-unambp item-new)
@@ -3229,12 +3051,7 @@
                                       gin.const-new
                                       gin.thm-index
                                       hints
-                                      old-name
-                                      newl-name
-                                      newr-name
-                                      old-tag
-                                      newl-tag
-                                      newr-tag)))
+                                      mapping)))
     (retok (make-gout :events (cons thm-event gin.events)
                       :thm-index thm-index
                       :thm-name thm-name
@@ -3244,12 +3061,7 @@
 
 (define stsp-block-item-list ((old-items block-item-listp)
                               (new-items block-item-listp)
-                              (old-name identp)
-                              (newl-name identp)
-                              (newr-name identp)
-                              (old-tag identp)
-                              (newl-tag identp)
-                              (newr-tag identp)
+                              (mapping stsp-mappingp)
                               (gin ginp))
   :guard (and (block-item-list-unambp old-items)
               (block-item-list-unambp new-items)
@@ -3277,13 +3089,7 @@
                         the old and new code of STRUCT-TYPE-SPLIT."
                        (block-item-list-fix old-items)
                        (block-item-list-fix new-items))))
-          (stsp-block-item-list-empty old-name
-                                      newl-name
-                                      newr-name
-                                      old-tag
-                                      newl-tag
-                                      newr-tag
-                                      gin)))
+          (stsp-block-item-list-empty mapping gin)))
        ((when (endp new-items))
         (retmsg$ "The lists of block items ~x0 and ~x1 do not match. ~
                   This suggests that STRUCT-TYPE-SPLIT-PROOFS ~
@@ -3296,24 +3102,14 @@
        ((erp gout-item)
         (stsp-block-item old-item
                          new-item
-                         old-name
-                         newl-name
-                         newr-name
-                         old-tag
-                         newl-tag
-                         newr-tag
+                         mapping
                          gin))
        (item-thm-name (gout->thm-name gout-item))
        (gin (gin-update gin gout-item))
        ((erp gout-items)
         (stsp-block-item-list (cdr old-items)
                               (cdr new-items)
-                              old-name
-                              newl-name
-                              newr-name
-                              old-tag
-                              newl-tag
-                              newr-tag
+                              mapping
                               (change-gin gin
                                           :vartys (gout->vartys gout-item))))
        (items-thm-name (gout->thm-name gout-items))
@@ -3324,12 +3120,7 @@
                                (cdr old-items)
                                (cdr new-items)
                                items-thm-name
-                               old-name
-                               newl-name
-                               newr-name
-                               old-tag
-                               newl-tag
-                               newr-tag
+                               mapping
                                gin))
   :verify-guards :after-returns
   :hooks ((:fix :hints (("Goal"
@@ -3342,22 +3133,17 @@
                                               (arg-types true-listp)
                                               (const-new symbolp)
                                               (thm-index posp)
-                                              (old-name identp)
-                                              (newl-name identp)
-                                              (newr-name identp)
-                                              (old-tag identp)
-                                              (newl-tag identp)
-                                              (newr-tag identp))
+                                              (mapping stsp-mappingp))
   :returns (mv (events pseudo-event-form-listp)
                (old-thm-name symbolp)
                (newl-thm-name symbolp)
                (newr-thm-name symbolp)
-               (udpated-thm-index posp))
+               (updated-thm-index posp))
   :short "Generate theorems about the struct objects after pushing a frame."
   :long
   (xdoc::topstring
    (xdoc::p
-    "This is used in the generate proofs for function definitions.
+    "This is used in the generated proofs for function definitions.
      In that proof, among other things, we need to show that
      if the global struct objects are in the initial states
      (i.e. the states just before the function call),
@@ -3373,18 +3159,19 @@
      from the names of the struct objects.")
    (xdoc::p
     "The @('parargs') and @('arg-types') of this function are
-     the homomynous outputs of @(tsee gen-from-params)."))
-  (b* (((mv erp old-cname) (ldm-ident old-name))
+     the homonymous outputs of @(tsee gen-from-params)."))
+  (b* (((stsp-mapping mapping) mapping)
+       ((mv erp old-cname) (ldm-ident mapping.old-name))
        ((when erp) (raise "Internal error: ~@0" erp) (mv nil nil nil nil 1))
-       ((mv erp newl-cname) (ldm-ident newl-name))
+       ((mv erp newl-cname) (ldm-ident mapping.newl-name))
        ((when erp) (raise "Internal error: ~@0" erp) (mv nil nil nil nil 1))
-       ((mv erp newr-cname) (ldm-ident newr-name))
+       ((mv erp newr-cname) (ldm-ident mapping.newr-name))
        ((when erp) (raise "Internal error: ~@0" erp) (mv nil nil nil nil 1))
-       ((mv erp old-ctag) (ldm-ident old-tag))
+       ((mv erp old-ctag) (ldm-ident mapping.old-tag))
        ((when erp) (raise "Internal error: ~@0" erp) (mv nil nil nil nil 1))
-       ((mv erp newl-ctag) (ldm-ident newl-tag))
+       ((mv erp newl-ctag) (ldm-ident mapping.newl-tag))
        ((when erp) (raise "Internal error: ~@0" erp) (mv nil nil nil nil 1))
-       ((mv erp newr-ctag) (ldm-ident newr-tag))
+       ((mv erp newr-ctag) (ldm-ident mapping.newr-tag))
        ((when erp) (raise "Internal error: ~@0" erp) (mv nil nil nil nil 1))
        ((mv old-thm-name thm-index) (gen-thm-name const-new thm-index))
        ((mv newl-thm-name thm-index) (gen-thm-name const-new thm-index))
@@ -3465,12 +3252,7 @@
 
 (define stsp-fundef ((old-fundef fundefp)
                      (new-fundef fundefp)
-                     (old-name identp)
-                     (newl-name identp)
-                     (newr-name identp)
-                     (old-tag identp)
-                     (newl-tag identp)
-                     (newr-tag identp)
+                     (mapping stsp-mappingp)
                      (gin ginp))
   :guard (and (fundef-unambp old-fundef)
               (fundef-unambp new-fundef)
@@ -3488,10 +3270,7 @@
     "For now we require the two function definitions
      to be identical except for possibly the body,
      and also that both functions satisfy certain conditions
-     (currently stringent, but we plan to relax them).
-     If this and other checks fail,
-     it is not an error,
-     but we just do not generate a theorem for the function."))
+     (currently stringent, but we plan to relax them)."))
   (b* (((reterr) (irr-gout))
        ((gin gin))
        (gout-no-thm (gout-no-thm gin))
@@ -3579,12 +3358,7 @@
                                               arg-types
                                               gin.const-new
                                               thm-index
-                                              old-name
-                                              newl-name
-                                              newr-name
-                                              old-tag
-                                              newl-tag
-                                              newr-tag))
+                                              mapping))
        (events (append (rev structs-push-events) events))
        (gin (change-gin gin
                         :vartys param-vartys
@@ -3597,12 +3371,7 @@
        ((erp gout)
         (stsp-block-item-list old-items
                               new-items
-                              old-name
-                              newl-name
-                              newr-name
-                              old-tag
-                              newl-tag
-                              newr-tag
+                              mapping
                               gin))
        (body-thm-name (gout->thm-name gout))
        ((unless body-thm-name) (retok gout-no-thm))
@@ -3617,14 +3386,7 @@
               ((mv new-val new-compst1)
                (c::exec-fun fun (list ,@args) new-compst new-fenv limit)))
            (implies (and (compustate-equivp old-compst new-compst)
-                         ,@(stsp-object-hyps old-name
-                                             newl-name
-                                             newr-name
-                                             old-tag
-                                             newl-tag
-                                             newr-tag
-                                             'old-compst
-                                             'new-compst)
+                         ,@(stsp-object-hyps mapping 'old-compst 'new-compst)
                          ,@arg-types
                          (equal (c::fun-env-lookup fun old-fenv)
                                 (c::fun-info-from-fundef
@@ -3682,8 +3444,10 @@
                         (:e ldm-type-set)
                         (:e ldm-comp-stmt)
                         (:e c::tyname-to-type)
+                        (:e c::type-of-value-option)
                         (:e c::block-item-list-nocallsp)
                         (:e set::in)
+                        c::type-option-of-stmt-value
                         c::errorp-of-error
                         c::compustate-frames-number-of-push-frame
                         (:t c::compustate-frames-number)))))
@@ -3768,12 +3532,7 @@
           ((erp gout)
            (stsp-fundef old-edeclon.fundef
                         new-fundef
-                        (stsp-stage-objects->old-name stage)
-                        (stsp-stage-objects->newl-name stage)
-                        (stsp-stage-objects->newr-name stage)
-                        tag
-                        tag
-                        tag2
+                        (stsp-stage-objects->mapping stage)
                         gin)))
        (retok (stsp-stage-fix stage)
               (trans-item-list-fix (cdr new-items))

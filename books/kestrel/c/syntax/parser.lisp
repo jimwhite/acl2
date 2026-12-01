@@ -380,11 +380,20 @@
   :long
   (xdoc::topstring
    (xdoc::p
-    "All storage class specifiers consist of single keywords."))
+    "All storage class specifiers consist of single keywords.")
+   (xdoc::p
+    "Note that @('thread_local') is a keyword only in C23,
+     and @('__thread') is a keyword only if GCC/Clang extensions are supported:
+     @(tsee lex-identifier/keyword) checks the dialect of the parser state.
+     So the comparison here with those keywords
+     will always fail if the dialect does not support them,
+     because in that case they would be identifier tokens,
+     not keyword tokens."))
   (or (token-keywordp token? "typedef")
       (token-keywordp token? "extern")
       (token-keywordp token? "static")
       (token-keywordp token? "_Thread_local")
+      (token-keywordp token? "thread_local")
       (token-keywordp token? "__thread")
       (token-keywordp token? "auto")
       (token-keywordp token? "register"))
@@ -405,8 +414,9 @@
   (cond ((token-keywordp token "typedef") (stor-spec-typedef))
         ((token-keywordp token "extern") (stor-spec-extern))
         ((token-keywordp token "static") (stor-spec-static))
-        ((token-keywordp token "_Thread_local") (stor-spec-thread t))
-        ((token-keywordp token "__thread") (stor-spec-thread nil))
+        ((token-keywordp token "_Thread_local") (stor-spec-thread-local t))
+        ((token-keywordp token "thread_local") (stor-spec-thread-local nil))
+        ((token-keywordp token "__thread") (stor-spec-thread))
         ((token-keywordp token "auto") (stor-spec-auto))
         ((token-keywordp token "register") (stor-spec-register))
         (t (prog2$ (impossible) (irr-stor-spec))))
@@ -423,21 +433,20 @@
    (xdoc::p
     "There are a number of type specifiers that consist of single keywords.")
    (xdoc::p
-    "We also compare the token against the GCC variants
-     @('__signed') and @('__signed__') of @('signed').
+    "We also compare the token against the GCC and Clang variants
+     @('__signed') and @('__signed__') of @('signed'),
+     and @('__complex') and @('__complex__') of @('_Complex').
      Note that these variants are keywords
-     only if GCC/Clang extensions are supported:
+     only if GCC or Clang extensions are supported:
      @(tsee lex-identifier/keyword) checks
-     the GCC/Clang flag of the parser state.
+     the dialect of the parser state.
      So the comparison here with those variant keywords
-     will always fail if GCC/Clang extensions are not supported,
-     because in that case both @('__signed') and @('__signed__')
+     will always fail if those extensions are not supported,
+     because in that case those variants
      would be identifier tokens, not keyword tokens.")
    (xdoc::p
     "We similarly include the GCC extension types
      @('__int128'),
-     @('__int128_t'),
-     @('__float80'),
      @('__float128'),
      @('_Float16'),
      @('_Float16x'),
@@ -447,13 +456,21 @@
      @('_Float64x'),
      @('_Float128'),
      @('_Float128x'),
-     @('__builtin_va_list'), and
-     @('__auto_type').")
+     @('__bf16'), and
+     @('__auto_type').
+     Some of these are keywords only in some dialects;
+     for instance, @('__float128') and @('__bf16') are keywords in Clang,
+     but identifiers (built-in @('typedef') names) in GCC.")
    (xdoc::p
-    "We also temporarily include @('bool') as a synonym of @('_Bool').
-     We plan to parameterize this and other functions
-     over the specific dialect of C,
-     including choice of GCC/Clang extensions."))
+    "We similarly include the CHERI extension type @('__intcap'),
+     which is a keyword only if CHERI extensions are supported.")
+   (xdoc::p
+    "Note that @('bool') is a keyword only in C23:
+     @(tsee lex-identifier/keyword) checks the dialect of the parser state.
+     So the comparison here with that keyword
+     will always fail if the dialect does not support it,
+     because in that case it would be an identifier token,
+     not a keyword token."))
   (or (token-keywordp token? "void")
       (token-keywordp token? "char")
       (token-keywordp token? "short")
@@ -465,12 +482,12 @@
       (token-keywordp token? "__signed")
       (token-keywordp token? "__signed__")
       (token-keywordp token? "unsigned")
-      (token-keywordp token? "bool") ; C23
+      (token-keywordp token? "bool")
       (token-keywordp token? "_Bool")
       (token-keywordp token? "_Complex")
+      (token-keywordp token? "__complex")
+      (token-keywordp token? "__complex__")
       (token-keywordp token? "__int128")
-      (token-keywordp token? "__int128_t")
-      (token-keywordp token? "__float80")
       (token-keywordp token? "__float128")
       (token-keywordp token? "_Float16")
       (token-keywordp token? "_Float16x")
@@ -480,8 +497,9 @@
       (token-keywordp token? "_Float64x")
       (token-keywordp token? "_Float128")
       (token-keywordp token? "_Float128x")
-      (token-keywordp token? "__builtin_va_list")
-      (token-keywordp token? "__auto_type"))
+      (token-keywordp token? "__bf16")
+      (token-keywordp token? "__auto_type")
+      (token-keywordp token? "__intcap"))
   ///
 
   (defrule non-nil-when-token-type-specifier-keyword-p
@@ -510,12 +528,15 @@
         ((token-keywordp token "__signed__")
          (type-spec-signed (keyword-uscores-both)))
         ((token-keywordp token "unsigned") (type-spec-unsigned))
-        ((token-keywordp token "bool") (type-spec-bool)) ; C23
-        ((token-keywordp token "_Bool") (type-spec-bool))
-        ((token-keywordp token "_Complex") (type-spec-complex))
-        ((token-keywordp token "__int128") (type-spec-int128 nil))
-        ((token-keywordp token "__int128_t") (type-spec-int128 t))
-        ((token-keywordp token "__float80") (type-spec-locase-float80))
+        ((token-keywordp token "bool") (type-spec-bool nil))
+        ((token-keywordp token "_Bool") (type-spec-bool t))
+        ((token-keywordp token "_Complex")
+         (type-spec-complex (keyword-uscores-none)))
+        ((token-keywordp token "__complex")
+         (type-spec-complex (keyword-uscores-start)))
+        ((token-keywordp token "__complex__")
+         (type-spec-complex (keyword-uscores-both)))
+        ((token-keywordp token "__int128") (type-spec-int128))
         ((token-keywordp token "__float128") (type-spec-locase-float128))
         ((token-keywordp token "_Float16") (type-spec-float16))
         ((token-keywordp token "_Float16x") (type-spec-float16x))
@@ -525,8 +546,9 @@
         ((token-keywordp token "_Float64x") (type-spec-float64x))
         ((token-keywordp token "_Float128") (type-spec-float128))
         ((token-keywordp token "_Float128x") (type-spec-float128x))
-        ((token-keywordp token "__builtin_va_list") (type-spec-builtin-va-list))
+        ((token-keywordp token "__bf16") (type-spec-bf16))
         ((token-keywordp token "__auto_type") (type-spec-auto-type))
+        ((token-keywordp token "__intcap") (type-spec-intcap))
         (t (prog2$ (impossible) (irr-type-spec))))
   :prepwork ((local (in-theory (enable token-type-specifier-keyword-p)))))
 
@@ -540,8 +562,9 @@
    (xdoc::p
     "All type qualifiers consist of single keywords.")
    (xdoc::p
-    "We also compare the token against the GCC and Clang keywords.
-     Note that these are keywords only if GCC/Clang extensions are supported:
+    "We also compare the token against the GCC, Clang, and CHERI keywords.
+     Note that these are keywords only if
+     the corresponding extensions are supported:
      @(tsee lex-identifier/keyword) checks grammatical identifiers
      against keywords depending on the C dialect."))
   (or (token-keywordp token? "const")
@@ -557,7 +580,8 @@
       (token-keywordp token? "_Nonnull")
       (token-keywordp token? "_Null_unspecified")
       (token-keywordp token? "_Nullable")
-      (token-keywordp token? "_Nullable_result"))
+      (token-keywordp token? "_Nullable_result")
+      (token-keywordp token? "__capability"))
   ///
 
   (defrule non-nil-when-token-type-qualifier-p
@@ -592,6 +616,7 @@
         ((token-keywordp token "_Null_unspecified") (type-qual-null-unspecified))
         ((token-keywordp token "_Nullable") (type-qual-nullable))
         ((token-keywordp token "_Nullable_result") (type-qual-nullable-result))
+        ((token-keywordp token "__capability") (type-qual-capability))
         (t (prog2$ (impossible) (irr-type-qual))))
   :prepwork ((local (in-theory (enable token-type-qualifier-p)))))
 
@@ -727,7 +752,7 @@
      or a string literal (which is a token),
      or a parenthesizes expression (which starts with a certain punctuator),
      or a generic selection (which starts a certain keyword),
-     or a call of a GCC built-in special function."))
+     or a call of a GCC/Clang built-in special function."))
   (and token?
        (or (token-case token? :ident)
            (token-case token? :const)
@@ -737,6 +762,8 @@
            (token-keywordp token? "__builtin_offsetof")
            (token-keywordp token? "__builtin_types_compatible_p")
            (token-keywordp token? "__builtin_va_arg")
+           (token-keywordp token? "__builtin_convertvector")
+           (token-keywordp token? "__builtin_bit_cast")
            (token-keywordp token? "true") ; C23
            (token-keywordp token? "false"))) ; C23
   ///
@@ -3831,17 +3858,27 @@
        zero or more additional generic associations.
        Finally we parse a closed parenthesis and return a generic selection.")
      (xdoc::p
-      "If the token is the GCC keyword @('__builtin_types_compatible_p'),
+      "If the token is the GCC/Clang keyword @('__builtin_types_compatible_p'),
        we parse a call of this built-in function,
        which has two type names as arguments.")
      (xdoc::p
-      "If the token is the GCC keyword @('__builtin_offsetof'),
+      "If the token is the GCC/Clang keyword @('__builtin_offsetof'),
        we parse a call of this built-in function,
        which has a type name and a member designator as arguments.")
      (xdoc::p
-      "If the token is the GCC keyword @('__builtin_va_arg'),
+      "If the token is the GCC/Clang keyword @('__builtin_va_arg'),
        we parse a call of this built-in function,
        which has an expression and a type name as arguments.")
+     (xdoc::p
+      "If the token is the GCC/Clang keyword @('__builtin_convertvector'),
+       we parse a call of this built-in function,
+       which has an expression and a type name as arguments.")
+     (xdoc::p
+      "If the token is the Clang keyword @('__builtin_bit_cast'),
+       we parse a call of this built-in function,
+       which has a type name and an expression as arguments.
+       The second argument is an expression, not an assignment expression,
+       as in our ABNF grammar.")
      (xdoc::p
       "If the token is none of the above,
        including the token being absent,
@@ -4007,6 +4044,57 @@
               ;; __builtin_va_arg ( list , type )
               (read-punctuator ")" parstate)))
           (retok (make-expr-va-arg :list list :type type)
+                 (span-join span last-span)
+                 parstate)))
+       ((token-keywordp token
+                        "__builtin_convertvector") ; __builtin_convertvector
+        (b* (((erp & parstate)
+              ;; __builtin_convertvector (
+              (read-punctuator "(" parstate))
+             (psize (parsize parstate))
+             ((erp vec & parstate)
+              ;; __builtin_convertvector ( vec
+              (parse-assignment-expression parstate))
+             ((unless (mbt (<= (parsize parstate) (1- psize))))
+              (reterr :impossible))
+             ((erp & parstate)
+              ;; __builtin_convertvector ( vec ,
+              (read-punctuator "," parstate))
+             (psize (parsize parstate))
+             ((erp type & parstate)
+              ;; __builtin_convertvector ( vec , type
+              (parse-type-name parstate))
+             ((unless (mbt (<= (parsize parstate) (1- psize))))
+              (reterr :impossible))
+             ((erp last-span parstate)
+              ;; __builtin_convertvector ( vec , type )
+              (read-punctuator ")" parstate)))
+          (retok (make-expr-convertvector :vec vec :type type)
+                 (span-join span last-span)
+                 parstate)))
+       ((token-keywordp token "__builtin_bit_cast") ; __builtin_bit_cast
+        (b* (((erp & parstate)
+              ;; __builtin_bit_cast (
+              (read-punctuator "(" parstate))
+             (psize (parsize parstate))
+             ((erp type & parstate)
+              ;; __builtin_bit_cast ( type
+              (parse-type-name parstate))
+             ((unless (mbt (<= (parsize parstate) (1- psize))))
+              (reterr :impossible))
+             ((erp & parstate)
+              ;; __builtin_bit_cast ( type ,
+              (read-punctuator "," parstate))
+             (psize (parsize parstate))
+             ((erp arg & parstate)
+              ;; __builtin_bit_cast ( type , arg
+              (parse-expression parstate))
+             ((unless (mbt (<= (parsize parstate) (1- psize))))
+              (reterr :impossible))
+             ((erp last-span parstate)
+              ;; __builtin_bit_cast ( type , arg )
+              (read-punctuator ")" parstate)))
+          (retok (make-expr-bit-cast :type type :arg arg)
                  (span-join span last-span)
                  parstate)))
        (t ; other
@@ -5784,6 +5872,14 @@
      (xdoc::p
       "The span of the @('enum') keyword is passed as input here."))
     (b* (((reterr) (irr-enum-spec) (irr-span) parstate)
+         ;; We read zero or more attribute specifiers.
+         ;; These are recognized as such
+         ;; only if GCC/Clang extensions are enabled.
+         (psize (parsize parstate))
+         ((erp attrspecs & parstate) ; [attrs]
+          (parse-*-attribute-specifier parstate))
+         ((unless (mbt (<= (parsize parstate) psize)))
+          (reterr :impossible))
          ;; There must be at least one token (identifier of open curly brace),
          ;; so we read one.
          ((erp token span parstate) (read-token parstate)))
@@ -5791,29 +5887,31 @@
        ;; If token is an identifier,
        ;; it may be the whole specifier, or there may be more,
        ;; so we read another token.
-       ((and token (token-case token :ident)) ; ident
+       ((and token (token-case token :ident)) ; [attrs] ident
         (b* ((ident (token-ident->ident token))
              ((erp token2 & parstate) (read-token parstate)))
           (cond
            ;; If token2 is an open curly brace,
            ;; there must be a list of enumerators, which we parse.
            ;; Then we read the closed curly brace.
-           ((token-punctuatorp token2 "{") ; ident {
+           ((token-punctuatorp token2 "{") ; [attrs] ident {
             (b* (((erp enumers final-comma & parstate)
-                  (parse-enumerator-list parstate)) ; ident { enumers [,]
-                 ((erp last-span parstate) ; ident { enumers [,] }
+                  (parse-enumerator-list parstate)) ; [attrs] ident { enumers [,]
+                 ((erp last-span parstate) ; [attrs] ident { enumers [,] }
                   (read-punctuator "}" parstate)))
-              (retok (make-enum-spec :name? ident
+              (retok (make-enum-spec :attribs attrspecs
+                                     :name? ident
                                      :enumers enumers
                                      :final-comma final-comma)
                      (span-join first-span last-span)
                      parstate)))
            ;; If token2 is not an open curly brace,
            ;; the identifier must be the whole enumeration specifier.
-           (t ; ident other
+           (t ; [attrs] ident other
             (b* ((parstate
-                  (if token2 (unread-token parstate) parstate))) ; ident
-              (retok (make-enum-spec :name? ident
+                  (if token2 (unread-token parstate) parstate))) ; [attrs] ident
+              (retok (make-enum-spec :attribs attrspecs
+                                     :name? ident
                                      :enumers nil
                                      :final-comma nil)
                      (span-join first-span span)
@@ -5821,25 +5919,27 @@
        ;; If token is an open curly brace,
        ;; we must have an enumeration specifier without identifier.
        ;; We parse the list of enumerators, and the closed curly brace.
-       ((token-punctuatorp token "{") ; {
+       ((token-punctuatorp token "{") ; [attrs] {
         (b* (((erp enumers final-comma & parstate)
-              (parse-enumerator-list parstate)) ; { enumers [,]
-             ((erp last-span parstate) ; { enumers [,] }
+              (parse-enumerator-list parstate)) ; [attrs] { enumers [,]
+             ((erp last-span parstate) ; [attrs] { enumers [,] }
               (read-punctuator "}" parstate)))
-          (retok (make-enum-spec :name? nil
+          (retok (make-enum-spec :attribs attrspecs
+                                 :name? nil
                                  :enumers enumers
                                  :final-comma final-comma)
                  (span-join first-span last-span)
                  parstate)))
        ;; If token is neither an identifier nor an open curly brace,
-       ;; it is an error, because the 'enum' keyword must be alwways followed by
+       ;; it is an error, because the 'enum' keyword
+       ;; and any attribute specifiers must be followed by
        ;; an identifier or an open curly brace.
        (t
         (reterr-msg :where (span->start span)
                     :expected "an identifier ~
                                or a closed curly brace"
                     :found (token-to-msg token)))))
-    :measure (two-nats-measure (parsize parstate) 0))
+    :measure (two-nats-measure (parsize parstate) 2))
 
   ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 

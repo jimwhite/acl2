@@ -1,7 +1,7 @@
 ; RISC-V Library
 ;
-; Copyright (C) 2025 Kestrel Institute (http://www.kestrel.edu)
-; Copyright (C) 2025 Kestrel Technology LLC (http://kestreltechnology.com)
+; Copyright (C) 2026 Kestrel Institute (http://www.kestrel.edu)
+; Copyright (C) 2026 Kestrel Technology LLC (http://kestreltechnology.com)
 ;
 ; License: A 3-clause BSD license. See the LICENSE file distributed with ACL2.
 ;
@@ -42,9 +42,9 @@
    (xdoc::p
     "For some integer instructions, like @('SLT') and @('SLTU'),
      it is important whether the operands are read as signed or unsigned.
-     For other instructions, like @('ADD') it does not matter.
+     For other instructions, like @('ADD'), it does not matter.
      For the latter kinds of instructions,
-     we read unsigned operands in the semntic functions;
+     we read unsigned operands in the semantic functions;
      however, in @(see semantics-equivalences) we prove
      equivalent definitions that read signed operands,
      or a mix of signed and unsigned operands.")
@@ -274,7 +274,7 @@
      as shown in @(see exec-xori-alt-defs),
      we could equivalently read it as signed.
      We sign-extend the 12-bit immediate to @('XLEN') bits,
-     obtaining a (signed or unsigned) @('XLEN')-bit integer;
+     obtaining an unsigned @('XLEN')-bit integer;
      as shown in @(see exec-xori-alt-defs),
      we could equivalently leave it signed.
      We perform a bitwise exclusive `or' of the two @('XLEN')-bit integers.
@@ -341,7 +341,9 @@
   :long
   (xdoc::topstring
    (xdoc::p
-    "We read an unsigned 32-bit integer from @('rs1').
+    "We read an unsigned 32-bit integer from @('rs1');
+     as shown in @(see exec-slli32-alt-defs),
+     we could equivalently read it as signed.
      The immediate is the shift amount, from 0 to 31.
      We shift the integer left by the shift amount.
      We write the result to @('rd').
@@ -378,7 +380,9 @@
   :long
   (xdoc::topstring
    (xdoc::p
-    "We read an unsigned 64-bit integer from @('rs1').
+    "We read an unsigned 64-bit integer from @('rs1');
+     as shown in @(see exec-slli64-alt-defs),
+     we could equivalently read it as signed.
      The immediate is the shift amount, from 0 to 63.
      We shift the integer left by the shift amount.
      We write the result to @('rd').
@@ -623,10 +627,14 @@
    (xdoc::p
     "This is only valid in 64-bit mode.")
    (xdoc::p
-    "We read an unsigned 32-bit integer from @('rs1').
+    "We read an unsigned 32-bit integer from @('rs1');
+     as shown in @(see exec-addiw-alt-defs),
+     we could equivalently read it as signed.
      We sign-extend the 12-bit immediate to 32 bits,
-     obtaining an unsigned 32-bit integer.
-     We add the two unsigned 32-bit integers.
+     obtaining an unsigned 32-bit integer;
+     as shown in @(see exec-addiw-alt-defs),
+     we could equivalently leave it signed.
+     We add the two integers.
      We write the result to @('rd') as a signed 32-bit integer.
      We increment the program counter."))
   (b* ((rs1-operand (read-xreg-unsigned32 (ubyte5-fix rs1) stat feat))
@@ -692,7 +700,9 @@
    (xdoc::p
     "This is only valid in 64-bit mode.")
    (xdoc::p
-    "We read an unsigned 32-bit integer from @('rs1').
+    "We read an unsigned 32-bit integer from @('rs1');
+     as shown in @(see exec-slliw-alt-defs),
+     we could equivalently read it as signed.
      The immediate is the shift amount, from 0 to 31.
      We shift the integer left by the shift amount.
      We write the result to @('rd'), as a signed 32-bit integer.
@@ -919,8 +929,9 @@
   :long
   (xdoc::topstring
    (xdoc::p
-    "We read two (signed or unsigned) @('XLEN')-bit integers
-     from @('rs1') and @('rs2').
+    "We read two unsigned @('XLEN')-bit integers from @('rs1') and @('rs2');
+     as shown in @(see exec-add-alt-defs),
+     we could equivalently read either or both of them as signed.
      We add the two integers.
      We write the result to @('rd').
      We increment the program counter."))
@@ -956,8 +967,9 @@
   :long
   (xdoc::topstring
    (xdoc::p
-    "We read two (signed or unsigned) @('XLEN')-bit integers
-     from @('rs1') and @('rs2').
+    "We read two unsigned @('XLEN')-bit integers from @('rs1') and @('rs2');
+     as shown in @(see exec-sub-alt-defs),
+     we could equivalently read either or both of them as signed.
      We subtract the second integer from the first integer.
      We write the result to @('rd').
      We increment the program counter."))
@@ -1069,10 +1081,10 @@
   :long
   (xdoc::topstring
    (xdoc::p
-    "We read two (signed or unsigned) @('XLEN')-bit integers
-     from @('rs1') and @('rs2').
-     We perform a bitwise `and' of
-     the two unsigned @('XLEN')-bit integers.
+    "We read two unsigned @('XLEN')-bit integers from @('rs1') and @('rs2');
+     as shown in @(see exec-and-alt-defs),
+     we could equivalently read either or both of them as signed.
+     We perform a bitwise `and' of the two @('XLEN')-bit integers.
      We write the result to @('rd').
      We increment the program counter."))
   (b* ((rs1-operand (read-xreg-unsigned (ubyte5-fix rs1) stat feat))
@@ -1107,10 +1119,10 @@
   :long
   (xdoc::topstring
    (xdoc::p
-    "We read two (signed or unsigned) @('XLEN')-bit integers
-     from @('rs1') and @('rs2').
-     We perform a bitwise inclusive `or' of
-     the two unsigned @('XLEN')-bit integers.
+    "We read two unsigned @('XLEN')-bit integers from @('rs1') and @('rs2');
+     as shown in @(see exec-or-alt-defs),
+     we could equivalently read either or both of them as signed.
+     We perform a bitwise inclusive `or' of the two @('XLEN')-bit integers.
      We write the result to @('rd').
      We increment the program counter."))
   (b* ((rs1-operand (read-xreg-unsigned (ubyte5-fix rs1) stat feat))
@@ -1145,10 +1157,10 @@
   :long
   (xdoc::topstring
    (xdoc::p
-    "We read two (signed or unsigned) @('XLEN')-bit integers
-     from @('rs1') and @('rs2').
-     We perform a bitwise exclusive `or' of
-     the two unsigned @('XLEN')-bit integers.
+    "We read two unsigned @('XLEN')-bit integers from @('rs1') and @('rs2');
+     as shown in @(see exec-xor-alt-defs),
+     we could equivalently read either or both of them as signed.
+     We perform a bitwise exclusive `or' of the two @('XLEN')-bit integers.
      We write the result to @('rd').
      We increment the program counter."))
   (b* ((rs1-operand (read-xreg-unsigned (ubyte5-fix rs1) stat feat))
@@ -1179,12 +1191,13 @@
               (< (lnfix rs1) (feat->xnum feat))
               (< (lnfix rs2) (feat->xnum feat)))
   :returns (new-stat statp)
-  :short "Semantics of the @('SLL') instruction [ISA:4.2.2]."
+  :short "Semantics of the @('SLL') instruction [ISA:2.4.2]."
   :long
   (xdoc::topstring
    (xdoc::p
-    "We read two (signed or unsigned) @('XLEN')-bit integers
-     from @('rs1') and @('rs2').
+    "We read two unsigned @('XLEN')-bit integers from @('rs1') and @('rs2');
+     as shown in @(see exec-sll-alt-defs),
+     we could equivalently read either or both of them as signed.
      In 32-bit mode,
      the low 5 bits of the second integer are the shift amount, from 0 to 31;
      in 64-bit mode,
@@ -1224,11 +1237,13 @@
               (< (lnfix rs1) (feat->xnum feat))
               (< (lnfix rs2) (feat->xnum feat)))
   :returns (new-stat statp)
-  :short "Semantics of the @('SRL') instruction [ISA:4.2.2]."
+  :short "Semantics of the @('SRL') instruction [ISA:2.4.2]."
   :long
   (xdoc::topstring
    (xdoc::p
-    "We read two unsigned @('XLEN')-bit integers from @('rs1') and @('rs2').
+    "We read two unsigned @('XLEN')-bit integers from @('rs1') and @('rs2');
+     as shown in @(see exec-srl-alt-defs),
+     we could equivalently read the second one as signed.
      In 32-bit mode,
      the low 5 bits of the second integer are the shift amount, from 0 to 31;
      in 64-bit mode,
@@ -1269,12 +1284,14 @@
               (< (lnfix rs1) (feat->xnum feat))
               (< (lnfix rs2) (feat->xnum feat)))
   :returns (new-stat statp)
-  :short "Semantics of the @('SRA') instruction [ISA:4.2.2]."
+  :short "Semantics of the @('SRA') instruction [ISA:2.4.2]."
   :long
   (xdoc::topstring
    (xdoc::p
     "We read a signed @('XLEN')-bit integer from @('rs1')
-     and an unsigned @('XLEN')-bit integer from @('rs2').
+     and an unsigned @('XLEN')-bit integer from @('rs2');
+     as shown in @(see exec-sra-alt-defs),
+     we could equivalently read the latter as signed.
      In 32-bit mode,
      the low 5 bits of the second integer are the shift amount, from 0 to 31;
      in 64-bit mode,
@@ -1320,8 +1337,13 @@
   :long
   (xdoc::topstring
    (xdoc::p
-    "We read two unsigned @('XLEN')-bit integers from @('rs1') and @('rs2').
-     We multiply them, and write the result to @('rd').
+    "This is only valid if the M extension is present.")
+   (xdoc::p
+    "We read two unsigned @('XLEN')-bit integers from @('rs1') and @('rs2');
+     as shown in @(see exec-mul-alt-defs),
+     we could equivalently read either or both of them as signed.
+     We multiply the two integers.
+     We write the result to @('rd').
      We increment the program counter."))
   (b* ((rs1-operand (read-xreg-unsigned (ubyte5-fix rs1) stat feat))
        (rs2-operand (read-xreg-unsigned (ubyte5-fix rs2) stat feat))
@@ -1356,6 +1378,8 @@
   :long
   (xdoc::topstring
    (xdoc::p
+    "This is only valid if the M extension is present.")
+   (xdoc::p
     "We read two signed @('XLEN')-bit integers from @('rs1') and @('rs2').
      We multiply them,
      we shift the product right by @('XLEN') bits,
@@ -1364,7 +1388,7 @@
   (b* ((rs1-operand (read-xreg-signed (ubyte5-fix rs1) stat feat))
        (rs2-operand (read-xreg-signed (ubyte5-fix rs2) stat feat))
        (product (* rs1-operand rs2-operand))
-       (result (ash product (feat->xlen feat)))
+       (result (ash product (- (feat->xlen feat))))
        (stat (write-xreg (ubyte5-fix rd) result stat feat))
        (stat (inc4-pc stat feat)))
     stat)
@@ -1395,6 +1419,8 @@
   :long
   (xdoc::topstring
    (xdoc::p
+    "This is only valid if the M extension is present.")
+   (xdoc::p
     "We read two unsigned @('XLEN')-bit integers from @('rs1') and @('rs2').
      We multiply them,
      we shift the product right by @('XLEN') bits,
@@ -1403,7 +1429,7 @@
   (b* ((rs1-operand (read-xreg-unsigned (ubyte5-fix rs1) stat feat))
        (rs2-operand (read-xreg-unsigned (ubyte5-fix rs2) stat feat))
        (product (* rs1-operand rs2-operand))
-       (result (ash product (feat->xlen feat)))
+       (result (ash product (- (feat->xlen feat))))
        (stat (write-xreg (ubyte5-fix rd) result stat feat))
        (stat (inc4-pc stat feat)))
     stat)
@@ -1434,6 +1460,8 @@
   :long
   (xdoc::topstring
    (xdoc::p
+    "This is only valid if the M extension is present.")
+   (xdoc::p
     "We read a signed @('XLEN')-bit integer from @('rs1')
      and an unsigned @('XLEN')-bit integer from @('rs2').
      We multiply them,
@@ -1443,7 +1471,7 @@
   (b* ((rs1-operand (read-xreg-signed (ubyte5-fix rs1) stat feat))
        (rs2-operand (read-xreg-unsigned (ubyte5-fix rs2) stat feat))
        (product (* rs1-operand rs2-operand))
-       (result (ash product (feat->xlen feat)))
+       (result (ash product (- (feat->xlen feat))))
        (stat (write-xreg (ubyte5-fix rd) result stat feat))
        (stat (inc4-pc stat feat)))
     stat)
@@ -1473,6 +1501,8 @@
   :short "Semantics of the @('DIV') instruction [ISA:12.2]."
   :long
   (xdoc::topstring
+   (xdoc::p
+    "This is only valid if the M extension is present.")
    (xdoc::p
     "We read two signed @('XLEN')-bit integers from @('rs1') and @('rs2').
      We divide the first by the second, rounding towards 0;
@@ -1515,6 +1545,8 @@
   :long
   (xdoc::topstring
    (xdoc::p
+    "This is only valid if the M extension is present.")
+   (xdoc::p
     "We read two unsigned @('XLEN')-bit integers from @('rs1') and @('rs2').
      We divide the first by the second, rounding towards 0;
      if the divisor is 0, the result is @($2^{\\mathtt{XLEN}}-1$)
@@ -1555,6 +1587,8 @@
   :short "Semantics of the @('REM') instruction [ISA:12.2]."
   :long
   (xdoc::topstring
+   (xdoc::p
+    "This is only valid if the M extension is present.")
    (xdoc::p
     "We read two signed @('XLEN')-bit integers from @('rs1') and @('rs2').
      We calculate the remainder of the first by the second,
@@ -1597,6 +1631,8 @@
   :short "Semantics of the @('REMU') instruction [ISA:12.2]."
   :long
   (xdoc::topstring
+   (xdoc::p
+    "This is only valid if the M extension is present.")
    (xdoc::p
     "We read two unsigned @('XLEN')-bit integers from @('rs1') and @('rs2').
      We calculate the remainder of the first by the second,
@@ -1688,8 +1724,10 @@
    (xdoc::p
     "This is only valid in 64-bit mode.")
    (xdoc::p
-    "We read two unsigned 32-bit integers from @('rs1') and @('rs2').
-     We add the two unsigned 32-bit integers.
+    "We read two unsigned 32-bit integers from @('rs1') and @('rs2');
+     as shown in @(see exec-addw-alt-defs),
+     we could equivalently read either or both of them as signed.
+     We add the two integers.
      We write the result to @('rd') as a signed 32-bit integer.
      We increment the program counter."))
   (b* ((rs1-operand (read-xreg-unsigned32 (ubyte5-fix rs1) stat feat))
@@ -1725,13 +1763,18 @@
   :long
   (xdoc::topstring
    (xdoc::p
-    "We read two unsigned 32-bit integers from @('rs1') and @('rs2').
-     We subtract the second from the first, and write the result to @('rd').
+    "This is only valid in 64-bit mode.")
+   (xdoc::p
+    "We read two unsigned 32-bit integers from @('rs1') and @('rs2');
+     as shown in @(see exec-subw-alt-defs),
+     we could equivalently read either or both of them as signed.
+     We subtract the second from the first.
+     We write the result to @('rd') as a signed 32-bit integer.
      We increment the program counter."))
   (b* ((rs1-operand (read-xreg-unsigned32 (ubyte5-fix rs1) stat feat))
        (rs2-operand (read-xreg-unsigned32 (ubyte5-fix rs2) stat feat))
        (result (- rs1-operand rs2-operand))
-       (stat (write-xreg (ubyte5-fix rd) result stat feat))
+       (stat (write-xreg-32 (ubyte5-fix rd) result stat feat))
        (stat (inc4-pc stat feat)))
     stat)
   :guard-hints (("Goal" :in-theory (enable feat->xnum ubyte5p)))
@@ -1761,8 +1804,11 @@
   :long
   (xdoc::topstring
    (xdoc::p
-    "We read an unsigned 32-bit integer from @('rs1')
-     and an unsigned 32-bit integer from @('rs2').
+    "This is only valid in 64-bit mode.")
+   (xdoc::p
+    "We read two unsigned 32-bit integers from @('rs1') and @('rs2');
+     as shown in @(see exec-sllw-alt-defs),
+     we could equivalently read either or both of them as signed.
      The low 5 bits of the second integer are the shift amount, from 0 to 31.
      We shift the first integer left by the shift amount.
      We write the result to @('rd') as a signed 32-bit integer.
@@ -1801,8 +1847,12 @@
   :long
   (xdoc::topstring
    (xdoc::p
+    "This is only valid in 64-bit mode.")
+   (xdoc::p
     "We read an unsigned 32-bit integer from @('rs1')
-     and an unsigned 32-bit integer from @('rs2').
+     and an unsigned 32-bit integer from @('rs2');
+     as shown in @(see exec-srlw-alt-defs),
+     we could equivalently read the latter as signed.
      The low 5 bits of the second integer are the shift amount, from 0 to 31.
      We shift the first integer right by the shift amount;
      this is a logical shift, since the integer is unsigned.
@@ -1842,8 +1892,12 @@
   :long
   (xdoc::topstring
    (xdoc::p
+    "This is only valid in 64-bit mode.")
+   (xdoc::p
     "We read a signed 32-bit integer from @('rs1')
-     and an unsigned 32-bit integer from @('rs2').
+     and an unsigned 32-bit integer from @('rs2');
+     as shown in @(see exec-sraw-alt-defs),
+     we could equivalently read the latter as signed.
      The low 5 bits of the second integer are the shift amount, from 0 to 31.
      We shift the first integer right by the shift amount;
      this is an arithmetic shift, since the integer is signed.
@@ -1884,8 +1938,13 @@
   :long
   (xdoc::topstring
    (xdoc::p
-    "We read two unsigned 32-bit integers from @('rs1') and @('rs2').
-     We multiply the two unsigned 32-bit integers.
+    "This is only valid in 64-bit mode,
+     and only if the M extension is present.")
+   (xdoc::p
+    "We read two unsigned 32-bit integers from @('rs1') and @('rs2');
+     as shown in @(see exec-mulw-alt-defs),
+     we could equivalently read either or both of them as signed.
+     We multiply the two integers.
      We write the result to @('rd') as a signed 32-bit integer.
      We increment the program counter."))
   (b* ((rs1-operand (read-xreg-unsigned32 (ubyte5-fix rs1) stat feat))
@@ -1921,6 +1980,9 @@
   :short "Semantics of the @('DIVW') instruction [ISA:12.2]."
   :long
   (xdoc::topstring
+   (xdoc::p
+    "This is only valid in 64-bit mode,
+     and only if the M extension is present.")
    (xdoc::p
     "We read two signed 32-bit integers from @('rs1') and @('rs2').
      We divide the first by the second, rounding towards 0;
@@ -1964,6 +2026,9 @@
   :long
   (xdoc::topstring
    (xdoc::p
+    "This is only valid in 64-bit mode,
+     and only if the M extension is present.")
+   (xdoc::p
     "We read two unsigned 32-bit integers from @('rs1') and @('rs2').
      We divide the first by the second, rounding towards 0;
      if the divisor is 0, the result is @($2^{32}-1$)
@@ -2005,6 +2070,9 @@
   :short "Semantics of the @('REMW') instruction [ISA:12.2]."
   :long
   (xdoc::topstring
+   (xdoc::p
+    "This is only valid in 64-bit mode,
+     and only if the M extension is present.")
    (xdoc::p
     "We read two signed 32-bit integers from @('rs1') and @('rs2').
      We calculate the remainder of the first by the second,
@@ -2048,6 +2116,9 @@
   :short "Semantics of the @('REMUW') instruction [ISA:12.2]."
   :long
   (xdoc::topstring
+   (xdoc::p
+    "This is only valid in 64-bit mode,
+     and only if the M extension is present.")
    (xdoc::p
     "We read two unsigned 32-bit integers from @('rs1') and @('rs2').
      We calculate the remainder of the first by the second,
@@ -2094,6 +2165,10 @@
   :returns (new-stat statp)
   :short "Semantics of the instructions with the @('OP-32') opcode
           [ISA:4.2.2] [ISA:12.1] [ISA:12.2]."
+  :long
+  (xdoc::topstring
+   (xdoc::p
+    "These are only valid in 64-bit mode."))
   (op-32-funct-case funct
                     :addw (exec-addw rd rs1 rs2 stat feat)
                     :subw (exec-subw rd rs1 rs2 stat feat)
@@ -2177,7 +2252,9 @@
   :long
   (xdoc::topstring
    (xdoc::p
-    "We read an unsigned @('XLEN')-bit integer from @('rs1').
+    "We read an unsigned @('XLEN')-bit integer from @('rs1');
+     as shown in @(see exec-jalr-alt-defs),
+     we could equivalently read it as signed.
      We sign-extend the 12-bit immediate to @('XLEN') bits,
      obtaining an unsigned @('XLEN')-bit offset.
      We add the offset to the integer from the register,
@@ -2187,7 +2264,11 @@
      since instructions are 32-bit long,
      the address of the next instruction is obtained by adding 4 to @('pc'),
      which is the address of this instruction, passed as input to this function.
-     We write the jump target to the program counter."))
+     We write the jump target to the program counter.")
+   (xdoc::p
+    "If the jump target is not aligned, we stop with an error.
+     [ISA:2.2] clarifies that this happens at the jump instruction,
+     not when trying to read the target instruction."))
   (b* ((base (read-xreg-unsigned (ubyte5-fix rs1) stat feat))
        (offset (loghead (feat->xlen feat) (logext 12 (ubyte12-fix imm))))
        (mask (cond ((feat-32p feat) #xfffffffe)
@@ -2225,7 +2306,9 @@
   :long
   (xdoc::topstring
    (xdoc::p
-    "We read two unsigned @('XLEN')-bit integers from @('rs1') and @('rs2').
+    "We read two unsigned @('XLEN')-bit integers from @('rs1') and @('rs2');
+     as shown in @(see exec-beq-alt-defs),
+     we could equivalently read both of them as signed.
      We use the 12 bits of the immediate as
      the high bits of a 13-bit integer,
      whose low bit is 0 (i.e. the immediate measures multiples of 2);
@@ -2277,7 +2360,9 @@
   :long
   (xdoc::topstring
    (xdoc::p
-    "We read two unsigned @('XLEN')-bit integers from @('rs1') and @('rs2').
+    "We read two unsigned @('XLEN')-bit integers from @('rs1') and @('rs2');
+     as shown in @(see exec-bne-alt-defs),
+     we could equivalently read both of them as signed.
      We use the 12 bits of the immediate as
      the high bits of a 13-bit integer,
      whose low bit is 0 (i.e. the immediate measures multiples of 2);
@@ -2723,16 +2808,18 @@
               (< (lnfix rd) (feat->xnum feat))
               (< (lnfix rs1) (feat->xnum feat)))
   :returns (new-stat statp)
-  :short "Semantics of the @('LW') instruction [ISA:2.6]."
+  :short "Semantics of the @('LW') instruction [ISA:2.6] [ISA:4.3]."
   :long
   (xdoc::topstring
    (xdoc::p
     "We calculate the effective address.
-     We read an unsigned 32-bit integer from the effective address.
+     We read an unsigned 32-bit integer from the effective address,
+     and sign-extend it to @('XLEN') bits.
      We write the result to @('rd').
      We increment the program counter."))
   (b* ((addr (eff-addr rs1 imm stat feat))
-       (result (read-mem32 addr stat feat))
+       (result (loghead (feat->xlen feat)
+                        (logext 32 (read-mem32 addr stat feat))))
        (stat (write-xreg (ubyte5-fix rd) result stat feat))
        (stat (inc4-pc stat feat)))
     stat)
@@ -2758,7 +2845,7 @@
               (< (lnfix rd) (feat->xnum feat))
               (< (lnfix rs1) (feat->xnum feat)))
   :returns (new-stat statp)
-  :short "Semantics of the @('LW') instruction [ISA:4.3]."
+  :short "Semantics of the @('LWU') instruction [ISA:4.3]."
   :long
   (xdoc::topstring
    (xdoc::p
@@ -2796,7 +2883,7 @@
               (< (lnfix rd) (feat->xnum feat))
               (< (lnfix rs1) (feat->xnum feat)))
   :returns (new-stat statp)
-  :short "Semantics of the @('LW') instruction [ISA:4.3]."
+  :short "Semantics of the @('LD') instruction [ISA:4.3]."
   :long
   (xdoc::topstring
    (xdoc::p

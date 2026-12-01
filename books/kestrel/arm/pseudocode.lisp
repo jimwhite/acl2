@@ -33,6 +33,7 @@
 (local (include-book "kestrel/bv/unsigned-byte-p" :dir :system))
 (local (include-book "kestrel/bv/slice" :dir :system))
 (local (include-book "kestrel/bv/bvor" :dir :system))
+(local (include-book "kestrel/bv/bvlt" :dir :system))
 (local (include-book "kestrel/bv/overflow-and-underflow" :dir :system))
 (local (include-book "kestrel/arithmetic-light/plus" :dir :system))
 (local (include-book "kestrel/arithmetic-light/minus" :dir :system))
@@ -937,7 +938,8 @@
                 )
            (equal (mv-nth 2 (AddWithCarry n x y carry_in))
                   (addwithcarry-overflow n x y carry_in)))
-  :hints (("Goal" :in-theory (e/d (AddWithCarry
+  :hints (("Goal" :cases ((equal 0 carry_in)) ; for speed
+                  :in-theory (e/d (AddWithCarry
                                    addwithcarry-overflow
                                    bvplus
                                    acl2::bvchop-of-sum-cases sbvlt bvlt

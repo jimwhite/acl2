@@ -10,13 +10,13 @@
 
 (in-package "REMORA")
 
+(include-book "portcullis")
+
 (include-book "centaur/fty/top" :dir :system)
 (include-book "kestrel/fty/dec-digit-char-list" :dir :system)
 (include-book "kestrel/fty/hex-digit-char-list" :dir :system)
 (include-book "kestrel/fty/oct-digit-char-list" :dir :system)
 (include-book "std/strings/eqv" :dir :system)
-
-(include-book "portcullis")
 
 (local (include-book "std/basic/ifix" :dir :system))
 (local (include-book "std/basic/nfix" :dir :system))
@@ -34,30 +34,19 @@
   :long
   (xdoc::topstring
    (xdoc::p
-    "We define fixtypes for abstract syntax trees (ASTs) for typed Remora,
-     based on
-     [thesis] (Figure 4.1),
-     [arxiv] (Figure 1),
-     [esop] (Figure 6),
-     and primarily [impl].
-     These ASTs are consistent with the "
+    "We define fixtypes for abstract syntax trees (ASTs) for Remora,
+     based on the "
     (xdoc::seetopic "grammar" "ABNF grammar of Remora")
-    ", which is derived from [impl];
-     the relation between these ASTs and the grammar
+    "; the relation between these ASTs and the grammar
      is formalized in @(see syntax-abstraction).")
    (xdoc::p
-    "We use the term `ispace' to refer to what [thesis] calls `index';
-     [impl] also uses `ispace'.
-     The rationale for `ispace' is that it denotes an index space,
-     i.e. a space where indices range;
-     one index over a dimension, zero or more indices over a shape.")
-   (xdoc::p
-    "These ASTs preserve much of the concrete syntax information,
-     so they include both core and non-core constructs.
-     We have defined a characterization of core ASTs
-     and a desugaring transformation from all ASTs to core ASTs.
+    "These ASTs preserve much of the concrete syntax information.
+     In particular, they include both core constructs and sugar.
      The ASTs in [impl] are more abstracted than ours;
-     they contain less sugar.")
+     they contain less sugar.
+     There is currently no official definition of core vs. sugar,
+     but we give a preliminary characterization in @(see abstract-syntax-core),
+     which may change in the future.")
    (xdoc::p
     "Our ASTs contain some information absent from the concrete syntax,
      such as certain type annotations.
@@ -66,7 +55,7 @@
     "Our ASTs are, in certain parts, more general than the concrete syntax,
      e.g. they allow certain required type information to be omitted.
      The concrete syntax of Remora may evolve in that direction,
-     particularly when Remora has type inference.")
+     particularly in combination with type inference.")
    (xdoc::p
     "As a general remark that applies to multiple fixtypes defined here,
      we use ACL2 strings for variable names.
@@ -90,12 +79,7 @@
      can decode the string with @(tsee acl2::utf8=>ustring).
      String equality on names is byte-wise,
      which agrees with code-point-sequence equality,
-     given the assumption that the strings are well-formed UTF-8.")
-   (xdoc::p
-    "The fixtypes for our ASTs do not enforce certain restrictions,
-     such as the non-emptiness of certain lists.
-     We can enforce these restrictions via separate predicates,
-     but we state them in the documentation of the AST fixtypes."))
+     given the assumption that the strings are well-formed UTF-8."))
   :order-subtopics t
   :default-parent t)
 
@@ -464,6 +448,7 @@
       "There are
        variables (of two kinds),
        base types,
+       scalar (i.e. zero-ranked array) types with an element type,
        array types consisting of a type for the elements
        and an ispace indicating how the elements are arranged,
        bracket types which are similar to array types
@@ -472,6 +457,13 @@
        universal types (quantified over type variables),
        product types (quantified over ispace parameters),
        and sum types (quantified over ispace parameters).")
+     (xdoc::p
+      "The @(':scalar') type is used when
+       atom-kinded types are auto-lifted to array-kinded types.
+       Although an @(':array') type could be used instead,
+       an explicit @(':scalar') type preserves the information about
+       whether the type was originally an explicit array-kinded type
+       or the type was an atom-kinded type standing for an array-kinded one.")
      (xdoc::p
       "The @(':fun') summand is the main, core form of function types,
        which is unary, i.e. it has exactly one input type.
@@ -499,6 +491,11 @@
        Note the slight difference with function types,
        where singleton lists are allowed as explained above.")
      (xdoc::p
+      "This fixtype does not capture the restriction that
+       the element type of a scalar, array or bracket type
+       must be atom-kinded, not array-kinded.
+       This is enforced in the static semantics, as also done in [impl].")
+     (xdoc::p
       "[impl] has two slightly different AST variants for types,
        one produced by the parser and one resulting from elaboration.
        The former has unary function types
@@ -507,6 +504,7 @@
        The latter also separates, syntactically, atom from array types."))
     (:var ((var type-var)))
     (:base ((type base-type)))
+    (:scalar ((elem type)))
     (:array ((elem type)
              (ispace ispace)))
     (:bracket ((elem type)
@@ -615,6 +613,21 @@
     (implies (typep x)
              (equal (type-option-some->val x) x))
     :enable type-option-some->val))
+
+;;;;;;;;;;
+
+(defruled type-option-some->val-when-typep
+  :short "A type, as an optional type, is its own value."
+  :long
+  (xdoc::topstring
+   (xdoc::p
+    "This is left disabled because its left side is general enough
+     to interfere elsewhere (it perturbs the @(tsee fty::deffixequiv) proofs
+     of some predicates over optional types);
+     it is enabled where type annotations are unfolded."))
+  (implies (typep x)
+           (equal (type-option-some->val x) x))
+  :enable type-option-some->val)
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
@@ -1387,6 +1400,19 @@
     :true-listp t
     :elementp-of-nil nil
     :pred bind-listp))
+
+;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+
+(defrule expr-count-positive
+  :short "The size of an expression is positive."
+  :long
+  (xdoc::topstring
+   (xdoc::p
+    "This is a linear rule, for the termination of functions
+     whose measures are sums of sizes of expressions."))
+  (< 0 (expr-count x))
+  :rule-classes :linear
+  :expand ((expr-count x)))
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 

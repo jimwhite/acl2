@@ -1681,11 +1681,12 @@
    :typedef (print-astring "typedef" pstate)
    :extern (print-astring "extern" pstate)
    :static (print-astring "static" pstate)
-   :thread (if stor-spec.local
-               (print-astring "_Thread_local" pstate)
-             (print-astring "__thread" pstate))
+   :thread-local (if stor-spec.uscore
+                     (print-astring "_Thread_local" pstate)
+                   (print-astring "thread_local" pstate))
    :auto (print-astring "auto" pstate)
-   :register (print-astring "register" pstate))
+   :register (print-astring "register" pstate)
+   :thread (print-astring "__thread" pstate))
   :hooks (:fix)
 
   ///
@@ -1716,7 +1717,8 @@
    :nonnull (print-astring "_Nonnull" pstate)
    :null-unspecified (print-astring "_Null_unspecified" pstate)
    :nullable (print-astring "_Nullable" pstate)
-   :nullable-result (print-astring "_Nullable_result" pstate))
+   :nullable-result (print-astring "_Nullable_result" pstate)
+   :capability (print-astring "__capability" pstate))
   :hooks (:fix)
 
   ///
@@ -2317,6 +2319,20 @@
                 (pstate (print-tyname expr.type pstate))
                 (pstate (print-astring ")" pstate)))
              pstate)
+           :convertvector
+           (b* ((pstate (print-astring "__builtin_convertvector(" pstate))
+                (pstate (print-expr expr.vec (expr-priority-asg) pstate))
+                (pstate (print-astring ", " pstate))
+                (pstate (print-tyname expr.type pstate))
+                (pstate (print-astring ")" pstate)))
+             pstate)
+           :bit-cast
+           (b* ((pstate (print-astring "__builtin_bit_cast(" pstate))
+                (pstate (print-tyname expr.type pstate))
+                (pstate (print-astring ", " pstate))
+                (pstate (print-expr expr.arg (expr-priority-expr) pstate))
+                (pstate (print-astring ")" pstate)))
+             pstate)
            :extension
            (b* ((pstate (print-astring "__extension__ " pstate))
                 (pstate (print-expr expr.expr (expr-priority-cast) pstate)))
@@ -2435,7 +2451,8 @@
             pstate)
      :sub (b* ((pstate (print-member-designor memdes.member pstate))
                (pstate (print-astring "[" pstate))
-               (pstate (print-expr memdes.index (expr-priority-expr) pstate)))
+               (pstate (print-expr memdes.index (expr-priority-expr) pstate))
+               (pstate (print-astring "]" pstate)))
             pstate))
     :measure (member-designor-count memdes))
 
@@ -2470,8 +2487,14 @@
               :start (print-astring "__signed" pstate)
               :both (print-astring "__signed__" pstate))
      :unsigned (print-astring "unsigned" pstate)
-     :bool (print-astring "_Bool" pstate)
-     :complex (print-astring "_Complex" pstate)
+     :bool (if tyspec.uscore
+               (print-astring "_Bool" pstate)
+             (print-astring "bool" pstate))
+     :complex (keyword-uscores-case
+               tyspec.uscores
+               :none (print-astring "_Complex" pstate)
+               :start (print-astring "__complex" pstate)
+               :both (print-astring "__complex__" pstate))
      :atomic (b* ((pstate (print-astring "_Atomic(" pstate))
                   (pstate (print-tyname tyspec.type pstate))
                   (pstate (print-astring ")" pstate)))
@@ -2486,10 +2509,7 @@
                 (pstate (print-enum-spec tyspec.spec pstate)))
              pstate)
      :typedef (print-ident tyspec.name pstate)
-     :int128 (if tyspec.uscoret
-                 (print-astring "__int128_t" pstate)
-               (print-astring "__int128" pstate))
-     :locase-float80 (print-astring "__float80" pstate)
+     :int128 (print-astring "__int128" pstate)
      :locase-float128 (print-astring "__float128" pstate)
      :float16 (print-astring "_Float16" pstate)
      :float16x (print-astring "_Float16x" pstate)
@@ -2499,7 +2519,7 @@
      :float64x (print-astring "_Float64x" pstate)
      :float128 (print-astring "_Float128" pstate)
      :float128x (print-astring "_Float128x" pstate)
-     :builtin-va-list (print-astring "__builtin_va_list" pstate)
+     :bf16 (print-astring "__bf16" pstate)
      :struct-empty (b* ((pstate (print-astring "struct" pstate))
                         (pstate (if (consp tyspec.attribs)
                                     (b* ((pstate (print-astring " " pstate))
@@ -2534,7 +2554,8 @@
           (pstate (print-astring ")" pstate)))
        pstate)
      :typeof-ambig (prog2$ (impossible) (pristate-fix pstate))
-     :auto-type (print-astring "__auto_type" pstate))
+     :auto-type (print-astring "__auto_type" pstate)
+     :intcap (print-astring "__intcap" pstate))
     :measure (type-spec-count tyspec))
 
   ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
@@ -3430,6 +3451,12 @@
       "We ensure that the enumeration specifier is not empty,
        i.e. that there is a name or a non-empty list of enumerators."))
     (b* (((enum-spec enumspec) enumspec)
+         (pstate (if (consp enumspec.attribs)
+                     (b* ((pstate (print-attrib-spec-list enumspec.attribs
+                                                          pstate))
+                          (pstate (print-astring " " pstate)))
+                       pstate)
+                   pstate))
          ((unless (or (ident-option-case enumspec.name? :some)
                       enumspec.enumers))
           (raise "Misusage error: empty enumeration specifiers.")

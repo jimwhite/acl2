@@ -15,7 +15,10 @@
 
 (include-book "projects/abnf/tree-operations/tree-utilities" :dir :system)
 (include-book "kestrel/fty/string-result" :dir :system)
-(include-book "kestrel/unicode-light/code-point-to-utf-8-chars" :dir :system)
+(include-book "kestrel/unicode/normalization" :dir :system)
+(include-book "kestrel/unicode/utf-8" :dir :system)
+(include-book "kestrel/utilities/strings/strings-codes" :dir :system)
+(include-book "unicode/utf8-encode" :dir :system)
 
 (local (include-book "kestrel/lists-light/len" :dir :system))
 (local (include-book "kestrel/lists-light/nthcdr" :dir :system))
@@ -55,6 +58,12 @@
   :ok token+span-list
   :pred token+span-list-resultp)
 
+(fty::defresult lexeme+span-list-result
+  :parents (tokenizer)
+  :short "Fixtype of errors and lists of lexemes with spans."
+  :ok lexeme+span-list
+  :pred lexeme+span-list-resultp)
+
 ; See lexer.lisp for why :no-function nil (fty::reserrf uses __function__).
 (acl2::controlled-configuration :no-function nil)
 
@@ -67,17 +76,21 @@
                           abnf::tree-listp-when-result-not-error
                           abnf::tree-list-listp-when-result-not-error
                           abnf::tree-list-tuple2p-when-result-not-error
+                          abnf::tree-list-tuple3p-when-result-not-error
+                          abnf::tree-list-tuple4p-when-result-not-error
+                          abnf::tree-list-tuple5p-when-result-not-error
                           acl2::stringp-when-result-not-error
                           lexemep-when-result-not-error
                           tokenp-when-result-not-error
                           lexeme-listp-when-result-not-error
-                          token+span-listp-when-result-not-error)))
+                          token+span-listp-when-result-not-error
+                          lexeme+span-listp-when-result-not-error)))
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
 (defxdoc+ tokenizer
   :parents (syntax-for-tools)
-  :short "Rust tokenizer: from lexeme CSTs to tokens with spans."
+  :short "Rust tokenizer: from lexeme CSTs to lexemes and tokens with spans."
   :long
   (xdoc::topstring
    (xdoc::p
@@ -85,20 +98,29 @@
      lexeme concrete syntax trees (CSTs).
      The tokenizer abstracts those CSTs to
      the lexeme and token fixtypes (see @(see tokens)),
-     computes source spans by threading positions
-     through the lexeme texts,
-     and filters out the trivia
-     (whitespace and non-doc comments),
-     yielding the token-with-span list
-     that feeds token-tree construction and parsing.")
+     and computes their spans (see @(see spans))
+     by adding up the lengths of the lexeme texts.
+     This gives every lexeme with its span,
+     whitespace and comments included,
+     which is what a source unit keeps (see @(see source-units)).
+     Filtering out the trivia
+     (whitespace and non-doc comments)
+     yields the token-with-span list
+     that feeds token-tree construction and parsing.
+     The span of a token is the same
+     whether or not the trivia is kept.")
    (xdoc::p
     "The CST abstraction functions follow the style of
      the Remora and Leo CST-to-AST abstractors:
      they are total functions on trees
      that use the @('abnf::check-tree-...') utilities
      to destructure the CSTs,
-     returning errors (never expected on lexer output)
-     if the trees do not have the expected shapes.")
+     returning errors
+     if the trees do not have the expected shapes.
+     That never happens on a lexeme CST:
+     the tokenizer rejects exactly the lexings
+     that violate [SC5] or [SC15], described next.
+     This is proved in @(see tokenizer-correctness).")
    (xdoc::p
     "Tokenization is where the edition matters [SC6]:
      an @('identifier-or-keyword') lexeme becomes
@@ -106,8 +128,17 @@
      according to the edition's keyword tables
      (see @(see keywords)).
      Tokenization also enforces [SC5]:
-     a raw identifier must not be
-     @('crate'), @('self'), @('super'), or @('Self').")
+     a raw identifier or raw lifetime must not be
+     @('crate'), @('self'), @('super'), or @('Self').
+     And it enforces [SC15], which depends on the edition too:
+     in edition 2024, a @('#') immediately followed by
+     another @('#') or by a string literal is rejected.
+     These are the two side conditions that the lexer does not check:
+     the lexer accepts an input that violates them,
+     and tokenization rejects it.
+     Their declarative form is @(tsee tokenization-conditions-okp),
+     which @(tsee lexing-in-edition-okp) conjoins with
+     the specification of the lexer, @(tsee lexing-okp).")
    (xdoc::p
     "Since Rust source is Unicode,
      the text stored in lexeme and token fixtype values
@@ -115,9 +146,12 @@
      is the UTF-8 encoding of the source code points,
      as an ACL2 string of (8-bit) characters;
      for ASCII text this is the text itself.
-     Positions count code points, not bytes:
-     a line feed moves to the next line,
-     and every other code point advances the column by one."))
+     Spans count code points, not bytes.")
+   (xdoc::p
+    "The text is stored as it is written, with one addition:
+     an identifier token also has its name,
+     which is its spelling in Unicode Normalization Form C
+     (see @(tsee identifier-name))."))
   :order-subtopics t
   :default-parent t)
 
@@ -125,28 +159,13 @@
 
 ; UTF-8 encoding of code points into ACL2 strings.
 
-(define unicode-code-points-p ((nats nat-listp))
-  :returns (yes/no booleanp)
-  :short "Check if all the naturals in a list are Unicode code points."
-  (b* ((nats (nat-list-fix nats)))
-    (or (endp nats)
-        (and (<= (car nats) #x10ffff)
-             (unicode-code-points-p (cdr nats)))))
-  :measure (len nats))
-
-;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
-
-(define code-points-to-utf-8-chars ((nats nat-listp))
-  :guard (unicode-code-points-p nats)
-  :returns (chars character-listp)
-  :short "UTF-8-encode a list of code points into a list of characters."
-  (b* ((nats (nat-list-fix nats)))
-    (if (endp nats)
-        nil
-      (append (acl2::code-point-to-utf-8-chars (car nats))
-              (code-points-to-utf-8-chars (cdr nats)))))
-  :measure (len nats)
-  :guard-hints (("Goal" :in-theory (enable unicode-code-points-p))))
+(defruledl unsigned-byte-listp-8-of-ustring=>utf8
+  (implies (unicode::scalar-value-listp nats)
+           (acl2::unsigned-byte-listp 8 (acl2::ustring=>utf8 nats)))
+  :induct t
+  :enable (acl2::ustring=>utf8
+           unicode::scalar-value-listp
+           unicode::uchar?-is-scalar-value-p))
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
@@ -159,13 +178,26 @@
     "This is how source text is stored in
      lexeme and token fixtype values;
      see @(see tokenizer).
-     It is an error if any natural exceeds
-     the maximum code point @('#x10ffff');
-     this never happens for the strings of lexeme CSTs,
-     whose terminals the grammar confines to Unicode."))
-  (if (unicode-code-points-p nats)
-      (coerce (code-points-to-utf-8-chars nats) 'string)
-    (reserrf (list :not-code-points (nat-list-fix nats)))))
+     Each byte of the encoding becomes
+     the character of the string with that code.")
+   (xdoc::p
+    "It is an error if a code point is not a Unicode scalar value:
+     only those have an encoding in UTF-8.
+     This never happens for the strings of lexeme CSTs,
+     whose terminals the grammar confines to Unicode scalar values.")
+   (xdoc::p
+    "We use the verified encoder of @(see acl2::unicode),
+     whose inverse is the decoder that the input format uses
+     (see @(see input-format)).
+     So decoding the string gives back the code points:
+     see @(tsee utf-8-string-to-code-points-of-code-points-to-utf-8-string)."))
+  (b* ((nats (nat-list-fix nats))
+       ((unless (unicode::scalar-value-listp nats))
+        (reserrf (list :not-scalar-values nats))))
+    (nats=>string (acl2::ustring=>utf8 nats)))
+  :guard-hints
+  (("Goal" :in-theory (enable unsigned-byte-listp-8-of-ustring=>utf8
+                              unicode::ustring?-is-scalar-value-listp))))
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
@@ -187,60 +219,6 @@
          (cons (car syms) (abs-symbols-to-nats (cdr syms))))
         (t (abs-symbols-to-nats (cdr syms))))
   :measure (len syms))
-
-;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
-
-; Position threading and spans.
-
-(define position-advance ((nat natp) (pos positionp))
-  :returns (new-pos positionp)
-  :short "Advance a position over one code point."
-  :long
-  (xdoc::topstring
-   (xdoc::p
-    "A line feed moves to the next line;
-     every other code point advances the column by one.
-     (Like rustc, we do not treat
-     a carriage return as a line terminator:
-     rustc normalizes CRLF to LF before lexing
-     and rejects bare CR in source.)"))
-  (if (eql (lnfix nat) #x0a)
-      (position-inc-line 1 pos)
-    (position-inc-column 1 pos)))
-
-;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
-
-(define position-advance-to-last ((nats nat-listp) (pos positionp))
-  :guard (consp nats)
-  :returns (mv (last-pos positionp)
-               (next-pos positionp))
-  :short "Advance a position over a nonempty list of code points,
-          returning the positions of the last code point
-          and of the one after it."
-  (b* ((nats (nat-list-fix nats))
-       (pos (position-fix pos))
-       ((unless (consp nats)) (mv pos pos)) ; guard excludes this
-       (nat (car nats))
-       ((when (endp (cdr nats))) (mv pos (position-advance nat pos))))
-    (position-advance-to-last (cdr nats) (position-advance nat pos)))
-  :measure (len nats))
-
-;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
-
-(define span-of-nats ((nats nat-listp) (pos positionp))
-  :guard (consp nats)
-  :returns (mv (span spanp)
-               (next-pos positionp))
-  :short "Span of a nonempty list of code points starting at a position,
-          and the position just after it."
-  :long
-  (xdoc::topstring
-   (xdoc::p
-    "The span's (inclusive) ending position is
-     that of the last code point."))
-  (b* (((mv last-pos next-pos) (position-advance-to-last nats pos)))
-    (mv (make-span :start (position-fix pos) :end last-pos)
-        next-pos)))
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
@@ -268,9 +246,9 @@
      Doc comments are doc-comment tokens
      (they become attributes during parsing),
      whose content is the text after
-     the @('///') or @('//!') marker.
-     The block doc comment forms
-     are not yet in the grammar slice."))
+     the @('///') or @('//!') marker,
+     or between the @('/**') or @('/*!') marker
+     and the @('*/') marker."))
   (b* (((fty::okf sub) (abnf::check-tree-nonleaf-1-1 tree "comment"))
        ((fty::okf rulename?) (abnf::check-tree-nonleaf? sub))
        (nats (abs-symbols-to-nats (abnf::tree->string sub))))
@@ -300,11 +278,60 @@
            ((fty::okf content)
             (code-points-to-utf-8-string (butlast (nthcdr 2 nats) 2))))
         (lexeme-comment t content)))
+     ((equal rulename? "outer-block-doc")
+      (b* (((unless (and (>= (len nats) 5)
+                         (prefixp (list #x2f #x2a #x2a) nats))) ; /** ... */
+            (reserrf (list :no-outer-block-doc-markers nats)))
+           ((fty::okf content)
+            (code-points-to-utf-8-string (butlast (nthcdr 3 nats) 2))))
+        (lexeme-token (token-doc-comment (doc-style-outer) t content))))
+     ((equal rulename? "inner-block-doc")
+      (b* (((unless (and (>= (len nats) 5)
+                         (prefixp (list #x2f #x2a #x21) nats))) ; /*! ... */
+            (reserrf (list :no-inner-block-doc-markers nats)))
+           ((fty::okf content)
+            (code-points-to-utf-8-string (butlast (nthcdr 3 nats) 2))))
+        (lexeme-token (token-doc-comment (doc-style-inner) t content))))
      (t (reserrf (list :unexpected-comment-kind rulename?))))))
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
 ; CST abstraction: tokens.
+
+(define identifier-name ((nats nat-listp))
+  :returns (name acl2::string-resultp)
+  :short "Name of an identifier, from the code points of its spelling."
+  :long
+  (xdoc::topstring
+   (xdoc::p
+    "The name is the spelling in Unicode Normalization Form C (NFC),
+     as a string that holds UTF-8.
+     Two identifiers are the same identifier
+     when their names are equal:
+     @('e') followed by U+0301 (combining acute accent)
+     and the single character U+00E9 (e with acute accent)
+     spell the same identifier, whose name is the second.
+     rustc 1.87.0 normalizes identifiers and raw identifiers
+     where it turns the lexemes of its lexer into tokens,
+     so macros and the parser see the normalized names.")
+   (xdoc::p
+    "The normalization is that of the version of Unicode
+     given by @(tsee unicode-version),
+     which is also the version of the characters of identifiers [SC4];
+     see @(tsee unicode::nfc).
+     The normalization forms of text whose characters are assigned
+     do not change from one version of Unicode to the next.")
+   (xdoc::p
+    "A name in ASCII is its own NFC form
+     (see @(see unicode::normalization-of-ascii))."))
+  (b* ((nats (nat-list-fix nats))
+       ((unless (unicode::scalar-value-listp nats))
+        (reserrf (list :not-scalar-values nats))))
+    (code-points-to-utf-8-string (unicode::nfc nats (unicode-version))))
+  :guard-hints
+  (("Goal" :in-theory (enable unicode::nat-listp-when-code-point-listp))))
+
+;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
 (define abs-identifier-or-keyword ((tree abnf::treep)
                                    (edition rust::editionp))
@@ -317,13 +344,26 @@
      according to the edition [SC6]:
      strict and reserved keywords become keyword tokens;
      everything else, including weak keywords,
-     becomes a (non-raw) identifier token."))
+     becomes a (non-raw) identifier token.")
+   (xdoc::p
+    "An identifier token gets its spelling, which is the text of the CST,
+     and its name, which is the NFC form of the spelling
+     (see @(tsee identifier-name)).
+     The classification looks at the spelling.
+     rustc looks at the name;
+     the two agree, because a keyword, which is in ASCII,
+     is the NFC form of no other text:
+     see @(tsee keyword-p-of-identifier-name).
+     (NFC brings in no ASCII letter other than @('K'),
+     from U+212A, the Kelvin sign, which no keyword has;
+     see @(see unicode::ascii-in-nfc).)"))
   (b* (((fty::okf &) (abnf::check-tree-nonleaf tree "identifier-or-keyword"))
-       ((fty::okf name)
-        (code-points-to-utf-8-string (abs-symbols-to-nats (abnf::tree->string tree)))))
-    (if (keyword-p name (rust::edition-fix edition))
-        (token-keyword name)
-      (token-ident name nil))))
+       (nats (abs-symbols-to-nats (abnf::tree->string tree)))
+       ((fty::okf spelling) (code-points-to-utf-8-string nats))
+       ((when (keyword-p spelling (rust::edition-fix edition)))
+        (token-keyword spelling))
+       ((fty::okf name) (identifier-name nats)))
+    (token-ident name nil spelling)))
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
@@ -333,12 +373,21 @@
   :long
   (xdoc::topstring
    (xdoc::p
-    "The name of the identifier token is
+    "The spelling of the identifier token is
      the text after the @('r#') prefix,
+     its name is the NFC form of the spelling
+     (see @(tsee identifier-name)),
      and the token is marked as raw.
-     The side condition [SC5] is enforced here:
+     The side condition [SC5] is enforced here, on the spelling
+     (the four excluded names are in ASCII and have no @('K'),
+     so each is the NFC form of no other text;
+     see @(tsee member-equal-of-identifier-name-and-excluded-names)):
      a raw identifier must not be
-     @('crate'), @('self'), @('super'), or @('Self').
+     @('crate'), @('self'), @('super'), or @('Self')
+     (see @(tsee lexeme-cst-raw-name-okp)
+     for the declarative form of this condition).
+     The lexer accepts such a raw identifier;
+     it is rejected here, in every edition.
      (Note that @('r#_') is already excluded by the grammar:
      a lone underscore is not an @('identifier-or-keyword').)
      Raw keywords like @('r#fn') are identifiers, never keywords,
@@ -347,10 +396,44 @@
        (nats (abs-symbols-to-nats (abnf::tree->string tree)))
        ((unless (prefixp (list #x72 #x23) nats)) ; r#
         (reserrf (list :no-raw-identifier-prefix nats)))
-       ((fty::okf name) (code-points-to-utf-8-string (nthcdr 2 nats)))
-       ((when (member-equal name (list "crate" "self" "super" "Self")))
-        (reserrf (list :disallowed-raw-identifier name)))) ; [SC5]
-    (token-ident name t)))
+       ((fty::okf spelling) (code-points-to-utf-8-string (nthcdr 2 nats)))
+       ((when (member-equal spelling (list "crate" "self" "super" "Self")))
+        (reserrf (list :disallowed-raw-identifier spelling))) ; [SC5]
+       ((fty::okf name) (identifier-name (nthcdr 2 nats))))
+    (token-ident name t spelling)))
+
+;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+
+(define abs-lifetime-token ((tree abnf::treep))
+  :returns (token token-resultp)
+  :short "Abstract a @('lifetime-token') CST to a token."
+  :long
+  (xdoc::topstring
+   (xdoc::p
+    "The name of the lifetime token is the text
+     after the single quote,
+     or after @(''r#') for a raw lifetime,
+     whose text is the only kind that starts with @(''r#').
+     The placeholder lifetime @(''_') has name @('\"_\"').
+     The name is not normalized:
+     rustc 1.87.0 does not normalize the names of lifetimes and labels,
+     so two lifetimes whose names differ only in that way are different
+     (rustc 1.100.0 normalizes them, as it does identifiers).
+     The side condition [SC5] is enforced here for raw lifetimes:
+     the name must not be
+     @('crate'), @('self'), @('super'), or @('Self')
+     (see @(tsee lexeme-cst-raw-name-okp)).
+     The lexer accepts such a raw lifetime;
+     it is rejected here, in every edition."))
+  (b* (((fty::okf &) (abnf::check-tree-nonleaf tree "lifetime-token"))
+       (nats (abs-symbols-to-nats (abnf::tree->string tree)))
+       (raw (prefixp (list #x27 #x72 #x23) nats)) ; 'r#
+       ((fty::okf name)
+        (code-points-to-utf-8-string (nthcdr (if raw 3 1) nats)))
+       ((when (and raw
+                   (member-equal name (list "crate" "self" "super" "Self"))))
+        (reserrf (list :disallowed-raw-lifetime name)))) ; [SC5]
+    (token-lifetime name raw)))
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
@@ -398,7 +481,9 @@
   :long
   (xdoc::topstring
    (xdoc::p
-    "The CST is the tree for @('[ suffix-no-e ]'):
+    "The CST is the tree for @('[ suffix-no-e ]')
+     or for @('[ suffix-no-hex-digit ]'),
+     according to the alternative of the @('integer-literal') rule:
      a nonleaf tree without rule name,
      whose branches are empty if the suffix is absent.
      An absent suffix abstracts to the empty string."))
@@ -406,8 +491,12 @@
        ((when (endp branches)) "")
        ((fty::okf trees) (abnf::check-tree-list-list-1 branches))
        ((fty::okf sub) (abnf::check-tree-list-1 trees))
-       ((fty::okf &) (abnf::check-tree-nonleaf sub "suffix-no-e")))
-    (code-points-to-utf-8-string (abs-symbols-to-nats (abnf::tree->string sub)))))
+       ((fty::okf rulename?) (abnf::check-tree-nonleaf? sub))
+       ((unless (member-equal rulename?
+                              '("suffix-no-e" "suffix-no-hex-digit")))
+        (reserrf (list :unexpected-suffix-kind rulename?))))
+    (code-points-to-utf-8-string
+     (abs-symbols-to-nats (abnf::tree->string sub)))))
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
@@ -418,14 +507,20 @@
   (xdoc::topstring
    (xdoc::p
     "The CST has two branches:
-     a group holding one of the four radix-specific literals,
-     and the optional suffix.
+     the literal in its radix, and the optional suffix.
+     According to the alternative of the rule,
+     the first branch holds a hexadecimal literal,
+     or a group that holds a literal in one of the other three radixes.
      Digits and suffix are stored as written;
      see @(see tokens)."))
   (b* (((fty::okf sub) (abnf::check-tree-nonleaf-2 tree "integer-literal"))
-       ((fty::okf group-tree)
+       ((fty::okf first-tree)
         (abnf::check-tree-list-1 (abnf::tree-list-tuple2->1st sub)))
-       ((fty::okf lit-tree) (abnf::check-tree-nonleaf-1-1 group-tree nil))
+       ((fty::okf rulename?) (abnf::check-tree-nonleaf? first-tree))
+       ((fty::okf lit-tree)
+        (if (equal rulename? "hex-literal")
+            first-tree
+          (abnf::check-tree-nonleaf-1-1 first-tree nil)))
        ((mv radix digits-nats) (abs-integer-literal-radix+digits lit-tree))
        ((when (reserrp digits-nats)) (reserrf-push digits-nats))
        ((fty::okf digits) (code-points-to-utf-8-string digits-nats))
@@ -434,6 +529,213 @@
        ((fty::okf suffix) (abs-integer-literal-suffix opt-tree)))
     (token-lit (lit-int (make-int-lit :radix radix
                                       :digits digits
+                                      :suffix suffix)))))
+
+;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+
+(define abs-float-literal-suffix ((tree abnf::treep))
+  :returns (suffix acl2::string-resultp)
+  :short "Abstract the optional-suffix CST
+          inside a @('float-literal')
+          to the suffix as a string."
+  :long
+  (xdoc::topstring
+   (xdoc::p
+    "The CST is the tree for @('[ suffix-no-e ]')
+     or for @('[ suffix-no-underscore ]'),
+     according to the alternative of the @('float-literal') rule.
+     As for integer literals,
+     an absent suffix abstracts to the empty string."))
+  (b* (((fty::okf branches) (abnf::check-tree-nonleaf tree nil))
+       ((when (endp branches)) "")
+       ((fty::okf trees) (abnf::check-tree-list-list-1 branches))
+       ((fty::okf sub) (abnf::check-tree-list-1 trees))
+       ((fty::okf rulename?) (abnf::check-tree-nonleaf? sub))
+       ((unless (member-equal rulename?
+                              '("suffix-no-e" "suffix-no-underscore")))
+        (reserrf (list :unexpected-suffix-kind rulename?))))
+    (code-points-to-utf-8-string
+     (abs-symbols-to-nats (abnf::tree->string sub)))))
+
+;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+
+(define abs-float-literal ((tree abnf::treep))
+  :returns (token token-resultp)
+  :short "Abstract a @('float-literal') CST to a token."
+  :long
+  (xdoc::topstring
+   (xdoc::p
+    "The CST has two branches if the literal ends with its period
+     (the first alternative of the rule),
+     and then it has no suffix.
+     Otherwise the CST has four branches,
+     the last of which is the optional suffix.
+     The text of the token is that of the branches before the suffix,
+     stored as written; see @(see tokens)."))
+  (b* ((sub (abnf::check-tree-nonleaf-2 tree "float-literal"))
+       ((when (not (reserrp sub)))
+        (b* (((fty::okf text)
+              (code-points-to-utf-8-string
+               (abs-symbols-to-nats (abnf::tree->string tree)))))
+          (token-lit (lit-float (make-float-lit :text text
+                                                :suffix "")))))
+       ((fty::okf sub) (abnf::check-tree-nonleaf-4 tree "float-literal"))
+       ((fty::okf text)
+        (code-points-to-utf-8-string
+         (abs-symbols-to-nats
+          (append
+           (abnf::tree-list->string (abnf::tree-list-tuple4->1st sub))
+           (abnf::tree-list->string (abnf::tree-list-tuple4->2nd sub))
+           (abnf::tree-list->string (abnf::tree-list-tuple4->3rd sub))))))
+       ((fty::okf opt-tree)
+        (abnf::check-tree-list-1 (abnf::tree-list-tuple4->4th sub)))
+       ((fty::okf suffix) (abs-float-literal-suffix opt-tree)))
+    (token-lit (lit-float (make-float-lit :text text
+                                          :suffix suffix)))))
+
+;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+
+(define abs-literal-suffix ((tree abnf::treep))
+  :returns (suffix acl2::string-resultp)
+  :short "Abstract the optional-suffix CST
+          of a character or string literal
+          to the suffix as a string."
+  :long
+  (xdoc::topstring
+   (xdoc::p
+    "The CST is the tree for @('[ suffix ]'),
+     whose branches are empty if the suffix is absent;
+     as for integer literals,
+     an absent suffix abstracts to the empty string."))
+  (b* (((fty::okf branches) (abnf::check-tree-nonleaf tree nil))
+       ((when (endp branches)) "")
+       ((fty::okf trees) (abnf::check-tree-list-list-1 branches))
+       ((fty::okf sub) (abnf::check-tree-list-1 trees))
+       ((fty::okf &) (abnf::check-tree-nonleaf sub "suffix")))
+    (code-points-to-utf-8-string
+     (abs-symbols-to-nats (abnf::tree->string sub)))))
+
+;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+
+(define abs-char-literal ((tree abnf::treep) (rulename stringp) (byte booleanp))
+  :returns (token token-resultp)
+  :short "Abstract a @('char-literal') or @('byte-literal') CST to a token."
+  :long
+  (xdoc::topstring
+   (xdoc::p
+    "Both rules have four branches:
+     the opening quote (with the @('b') prefix for a byte literal),
+     the character or escape, the closing quote, and the optional suffix.
+     The text of the token is that of the second branch."))
+  (b* ((rulename (str-fix rulename))
+       ((fty::okf sub) (abnf::check-tree-nonleaf-4 tree rulename))
+       ((fty::okf text)
+        (code-points-to-utf-8-string
+         (abs-symbols-to-nats
+          (abnf::tree-list->string (abnf::tree-list-tuple4->2nd sub)))))
+       ((fty::okf opt-tree)
+        (abnf::check-tree-list-1 (abnf::tree-list-tuple4->4th sub)))
+       ((fty::okf suffix) (abs-literal-suffix opt-tree)))
+    (token-lit (lit-char (make-char-lit :byte byte
+                                        :text text
+                                        :suffix suffix)))))
+
+;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+
+(define abs-string-literal ((tree abnf::treep))
+  :returns (token token-resultp)
+  :short "Abstract a @('string-literal') CST to a token."
+  :long
+  (xdoc::topstring
+   (xdoc::p
+    "The rule has four branches:
+     the opening double quote, the body items,
+     the closing double quote, and the optional suffix."))
+  (b* (((fty::okf sub) (abnf::check-tree-nonleaf-4 tree "string-literal"))
+       ((fty::okf text)
+        (code-points-to-utf-8-string
+         (abs-symbols-to-nats
+          (abnf::tree-list->string (abnf::tree-list-tuple4->2nd sub)))))
+       ((fty::okf opt-tree)
+        (abnf::check-tree-list-1 (abnf::tree-list-tuple4->4th sub)))
+       ((fty::okf suffix) (abs-literal-suffix opt-tree)))
+    (token-lit (lit-str (make-str-lit :kind (str-kind-plain)
+                                      :raw nil
+                                      :text text
+                                      :suffix suffix)))))
+
+;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+
+(define abs-prefixed-string-literal ((tree abnf::treep)
+                                     (rulename stringp)
+                                     (kind str-kindp))
+  :returns (token token-resultp)
+  :short "Abstract a @('byte-string-literal') or @('c-string-literal') CST
+          to a token."
+  :long
+  (xdoc::topstring
+   (xdoc::p
+    "Both rules have five branches:
+     the prefix, the opening double quote, the body items,
+     the closing double quote, and the optional suffix."))
+  (b* ((rulename (str-fix rulename))
+       ((fty::okf sub) (abnf::check-tree-nonleaf-5 tree rulename))
+       ((fty::okf text)
+        (code-points-to-utf-8-string
+         (abs-symbols-to-nats
+          (abnf::tree-list->string (abnf::tree-list-tuple5->3rd sub)))))
+       ((fty::okf opt-tree)
+        (abnf::check-tree-list-1 (abnf::tree-list-tuple5->5th sub)))
+       ((fty::okf suffix) (abs-literal-suffix opt-tree)))
+    (token-lit (lit-str (make-str-lit :kind kind
+                                      :raw nil
+                                      :text text
+                                      :suffix suffix)))))
+
+;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+
+(define abs-raw-content-nats ((nats nat-listp))
+  :returns (mv (hashes natp)
+               (text-nats nat-listp))
+  :short "Split the code points of a raw literal's content
+          into its number of @('#') and its body."
+  :long
+  (xdoc::topstring
+   (xdoc::p
+    "The content consists of some number @('n') of @('#'),
+     a double quote, the body, a double quote,
+     and @('n') @('#') again (see the @('raw-*-content') rules)."))
+  (b* ((nats (nat-list-fix nats))
+       (n (count-leading-hashes nats)))
+    (mv n (butlast (nthcdr (1+ n) nats) (1+ n)))))
+
+;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+
+(define abs-raw-string-literal ((tree abnf::treep)
+                                (rulename stringp)
+                                (kind str-kindp))
+  :returns (token token-resultp)
+  :short "Abstract a @('raw-string-literal'), @('raw-byte-string-literal'),
+          or @('raw-c-string-literal') CST to a token."
+  :long
+  (xdoc::topstring
+   (xdoc::p
+    "All three rules have three branches:
+     the prefix, the content, and the optional suffix."))
+  (b* ((rulename (str-fix rulename))
+       ((fty::okf sub) (abnf::check-tree-nonleaf-3 tree rulename))
+       ((fty::okf content-tree)
+        (abnf::check-tree-list-1 (abnf::tree-list-tuple3->2nd sub)))
+       ((mv hashes text-nats)
+        (abs-raw-content-nats
+         (abs-symbols-to-nats (abnf::tree->string content-tree))))
+       ((fty::okf text) (code-points-to-utf-8-string text-nats))
+       ((fty::okf opt-tree)
+        (abnf::check-tree-list-1 (abnf::tree-list-tuple3->3rd sub)))
+       ((fty::okf suffix) (abs-literal-suffix opt-tree)))
+    (token-lit (lit-str (make-str-lit :kind kind
+                                      :raw hashes
+                                      :text text
                                       :suffix suffix)))))
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
@@ -480,8 +782,33 @@
            (abs-identifier-or-keyword sub edition))
           ((equal rulename? "raw-identifier")
            (abs-raw-identifier sub))
+          ((equal rulename? "lifetime-token")
+           (abs-lifetime-token sub))
           ((equal rulename? "integer-literal")
            (abs-integer-literal sub))
+          ((equal rulename? "float-literal")
+           (abs-float-literal sub))
+          ((equal rulename? "char-literal")
+           (abs-char-literal sub "char-literal" nil))
+          ((equal rulename? "byte-literal")
+           (abs-char-literal sub "byte-literal" t))
+          ((equal rulename? "string-literal")
+           (abs-string-literal sub))
+          ((equal rulename? "byte-string-literal")
+           (abs-prefixed-string-literal sub "byte-string-literal"
+                                        (str-kind-byte)))
+          ((equal rulename? "c-string-literal")
+           (abs-prefixed-string-literal sub "c-string-literal"
+                                        (str-kind-c)))
+          ((equal rulename? "raw-string-literal")
+           (abs-raw-string-literal sub "raw-string-literal"
+                                   (str-kind-plain)))
+          ((equal rulename? "raw-byte-string-literal")
+           (abs-raw-string-literal sub "raw-byte-string-literal"
+                                   (str-kind-byte)))
+          ((equal rulename? "raw-c-string-literal")
+           (abs-raw-string-literal sub "raw-c-string-literal"
+                                   (str-kind-c)))
           ((equal rulename? "punctuation")
            (abs-punctuation sub))
           ((equal rulename? "delimiter")
@@ -517,39 +844,72 @@
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
-; Tokenization: abstraction + span threading + trivia filtering.
+; Tokenization: abstraction + spans + trivia filtering.
 
-(define tokenize-lexeme-csts ((trees abnf::tree-listp)
-                              (pos positionp)
-                              (edition rust::editionp))
-  :returns (tokens token+span-list-resultp)
-  :short "Turn a list of lexeme CSTs into a list of tokens with spans."
+(define lexeme-csts-reserved-guard-p ((tree abnf::treep)
+                                      (next abnf::treep)
+                                      (edition rust::editionp))
+  :returns (yes/no booleanp)
+  :short "Check if a lexeme CST and the one right after it
+          start a reserved guard, in the given edition [SC15]."
   :long
   (xdoc::topstring
    (xdoc::p
-    "Each lexeme's span starts at the running position
-     and ends (inclusive) at its last code point;
-     the running position then continues after the lexeme.
-     Trivia lexemes (whitespace and non-doc comments)
-     advance the position but produce no token."))
+    "There are reserved guards in edition 2024 only.
+     Two lexemes start one when the first is a @('#')
+     and the text of the second starts with
+     @('#') or with a double quote
+     (see @(tsee lexeme-cst-reserved-guard-okp)
+     for the declarative form of this condition).
+     The second is then another @('#'), or a string literal:
+     no other lexeme starts with those characters."))
+  (b* ((nats (abs-symbols-to-nats (abnf::tree->string tree)))
+       (next-nats (abs-symbols-to-nats (abnf::tree->string next))))
+    (and (rust::edition-case edition :2021 nil :2024 t)
+         (equal nats (list #x23)) ; #
+         (consp next-nats)
+         (or (eql (car next-nats) #x23) ; #
+             (eql (car next-nats) #x22))))) ; "
+
+;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+
+(define lexeme-csts-to-lexemes ((trees abnf::tree-listp)
+                                (offset natp)
+                                (edition rust::editionp))
+  :returns (lexemes lexeme+span-list-resultp)
+  :short "Turn a list of lexeme CSTs into a list of lexemes with spans."
+  :long
+  (xdoc::topstring
+   (xdoc::p
+    "The CSTs are those of consecutive lexemes,
+     the first of which starts at the given offset.
+     Each lexeme's span starts at the running offset
+     and ends (exclusive) after its last code point,
+     where the next lexeme starts.
+     Every lexeme is kept, trivia too
+     (whitespace and non-doc comments).")
+   (xdoc::p
+    "In edition 2024, it is an error if a lexeme and the next one
+     start a reserved guard [SC15]
+     (see @(tsee lexeme-csts-reserved-guard-p))."))
   (b* ((trees (abnf::tree-list-fix trees))
-       (pos (position-fix pos))
+       (offset (lnfix offset))
        (edition (rust::edition-fix edition))
        ((when (endp trees)) nil)
        (tree (car trees))
+       ((when (and (consp (cdr trees))
+                   (lexeme-csts-reserved-guard-p tree (cadr trees) edition)))
+        (reserrf (list :reserved-guard (abnf::tree-fix tree))))
        ((fty::okf lexeme) (abs-lexeme tree edition))
        (nats (abs-symbols-to-nats (abnf::tree->string tree)))
        ((unless (consp nats))
         (reserrf (list :empty-lexeme (abnf::tree-fix tree))))
-       ((mv span next-pos) (span-of-nats nats pos))
-       ((fty::okf rest-tokens)
-        (tokenize-lexeme-csts (cdr trees) next-pos edition)))
-    (lexeme-case lexeme
-                 :token (cons (make-token+span :token lexeme.token
-                                               :span span)
-                              rest-tokens)
-                 :whitespace rest-tokens
-                 :comment rest-tokens))
+       (end (+ offset (len nats)))
+       ((fty::okf rest-lexemes)
+        (lexeme-csts-to-lexemes (cdr trees) end edition)))
+    (cons (make-lexeme+span :lexeme lexeme
+                            :span (make-span :start offset :end end))
+          rest-lexemes))
   :measure (len trees)
   ; The fix congruences are proved by expanding the definition
   ; on both sides of each equality (no induction is needed,
@@ -560,35 +920,97 @@
 
   ///
 
-  (fty::deffixequiv tokenize-lexeme-csts
+  (fty::deffixequiv lexeme-csts-to-lexemes
     :hints
     (("Goal"
       :expand
-      ((tokenize-lexeme-csts trees pos edition)
-       (tokenize-lexeme-csts (abnf::tree-list-fix trees) pos edition)
-       (tokenize-lexeme-csts trees (position-fix pos) edition)
-       (tokenize-lexeme-csts trees pos (rust::edition-fix edition)))))))
+      ((lexeme-csts-to-lexemes trees offset edition)
+       (lexeme-csts-to-lexemes (abnf::tree-list-fix trees) offset edition)
+       (lexeme-csts-to-lexemes trees (nfix offset) edition)
+       (lexeme-csts-to-lexemes trees offset (rust::edition-fix edition)))))))
+
+;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+
+(define lexeme+span-list->tokens ((lexemes lexeme+span-listp))
+  :returns (tokens token+span-listp)
+  :short "The tokens, with their spans,
+          among a list of lexemes with spans."
+  :long
+  (xdoc::topstring
+   (xdoc::p
+    "The lexemes that are not tokens are left out:
+     whitespace, non-doc comments, and a shebang.
+     Each token keeps the span that it has as a lexeme."))
+  (b* ((lexemes (lexeme+span-list-fix lexemes))
+       ((when (endp lexemes)) nil)
+       ((lexeme+span lexeme+span) (car lexemes))
+       (lexeme lexeme+span.lexeme)
+       (tokens (lexeme+span-list->tokens (cdr lexemes))))
+    (lexeme-case lexeme
+                 :token (cons (make-token+span :token lexeme.token
+                                               :span lexeme+span.span)
+                              tokens)
+                 :whitespace tokens
+                 :comment tokens
+                 :shebang tokens))
+  :measure (len lexemes))
+
+; These come after the function, and not with it,
+; because they use its fixing theorem.
+
+(defrule lexeme+span-list->tokens-when-not-consp
+  (implies (not (consp lexemes))
+           (equal (lexeme+span-list->tokens lexemes)
+                  nil))
+  :enable lexeme+span-list->tokens)
+
+(defrule lexeme+span-list->tokens-of-cons
+  (equal (lexeme+span-list->tokens (cons lexeme+span lexemes))
+         (if (lexeme-case (lexeme+span->lexeme lexeme+span) :token)
+             (cons (make-token+span
+                    :token (lexeme-token->token
+                            (lexeme+span->lexeme lexeme+span))
+                    :span (lexeme+span->span lexeme+span))
+                   (lexeme+span-list->tokens lexemes))
+           (lexeme+span-list->tokens lexemes)))
+  :expand (lexeme+span-list->tokens (cons lexeme+span lexemes)))
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
 (define tokenize-rust ((input nat-listp)
-                       (edition rust::editionp)
-                       (file stringp))
+                       (edition rust::editionp))
   :returns (tokens token+span-list-resultp)
   :short "Lex and tokenize a list of Unicode code points."
   :long
   (xdoc::topstring
    (xdoc::p
-    "The file name is used only in the positions of the spans."))
+    "The spans of the tokens are offsets into the input.
+     See @(see source-units) for the lexing and tokenization
+     of the text of a source file,
+     which also keeps the whitespace and the comments.")
+   (xdoc::p
+    "This fails if the input does not lex.
+     It also fails on two kinds of input that lex:
+     one with a raw identifier or a raw lifetime
+     named @('crate'), @('self'), @('super'), or @('Self') [SC5],
+     in both supported editions, 2021 and 2024;
+     and one with a @('#') immediately followed by
+     another @('#') or by a double quote [SC15],
+     in edition 2024 only
+     (see @(tsee tokenization-conditions-okp)).
+     It fails on nothing else:
+     it succeeds on exactly the inputs that have a lexing
+     satisfying @(tsee lexing-in-edition-okp)
+     (see @(see tokenizer-correctness))."))
   (b* ((trees (lexemize-rust input))
-       ((when (reserrp trees)) (reserrf-push trees)))
-    (tokenize-lexeme-csts trees (position-init file) edition)))
+       ((when (reserrp trees)) (reserrf-push trees))
+       ((fty::okf lexemes) (lexeme-csts-to-lexemes trees 0 edition)))
+    (lexeme+span-list->tokens lexemes)))
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
 (define tokenize-rust-from-string ((string stringp)
-                                  (edition rust::editionp)
-                                  (file stringp))
+                                  (edition rust::editionp))
   :returns (tokens token+span-list-resultp)
   :short "Lex and tokenize an ACL2 string."
   :long
@@ -597,4 +1019,4 @@
     "As with @(tsee lexemize-rust-from-string),
      the string's character codes are used directly as code points,
      which is only appropriate when they are all below 128."))
-  (tokenize-rust (acl2::string=>nats (str-fix string)) edition file))
+  (tokenize-rust (acl2::string=>nats (str-fix string)) edition))
